@@ -11,7 +11,7 @@ player tap "Play again"?**
 
 ## Play it
 
-Play it live: **https://one-more-try.vercel.app**
+Play it live: **https://one-more-try-lyart.vercel.app**
 
 Or run it locally in 30 seconds — clone the repo, then:
 
