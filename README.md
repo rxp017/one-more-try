@@ -11,7 +11,16 @@ player tap "Play again"?**
 
 ## Play it
 
-The game is live on GitHub Pages: **https://rxp017.github.io/one-more-try/**
+Play it live: **https://one-more-try.vercel.app**
+
+Or run it locally in 30 seconds — clone the repo, then:
+
+```
+cd one-more-try
+python3 -m http.server 8000
+```
+
+and open http://localhost:8000. Any static file server works; the game is plain HTML/JS with no build step.
 
 ## Demo video
 
