@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>One More Try</title>
+<style>
+  :root { --accent: #ffd166; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; background: #0b1026; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  #game { position: fixed; inset: 0; display: block; }
+
+  .hud {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: max(16px, env(safe-area-inset-top)) 20px 0;
+    pointer-events: none; z-index: 5;
+  }
+  #score {
+    font-size: clamp(44px, 9vw, 84px); font-weight: 800; color: #fff;
+    text-shadow: 0 2px 24px rgba(0,0,0,.35); line-height: 1;
+    font-variant-numeric: tabular-nums;
+    margin: 0 auto;
+  }
+  #best {
+    position: absolute; right: 20px; top: max(18px, env(safe-area-inset-top));
+    color: rgba(255,255,255,.75); font-size: 14px; font-weight: 600; letter-spacing: .08em;
+    text-transform: uppercase; text-align: right;
+  }
+  #best b { display: block; font-size: 22px; color: #fff; }
+  #combo {
+    position: fixed; left: 50%; top: 26%; transform: translateX(-50%);
+    color: var(--accent); font-weight: 800; font-size: clamp(18px, 4vw, 30px);
+    opacity: 0; pointer-events: none; z-index: 6; letter-spacing: .04em;
+    text-shadow: 0 2px 18px rgba(0,0,0,.4);
+  }
+  #combo.pop { animation: comboPop .6s ease-out; }
+  @keyframes comboPop {
+    0% { opacity: 0; transform: translateX(-50%) scale(.6); }
+    25% { opacity: 1; transform: translateX(-50%) scale(1.15); }
+    100% { opacity: 0; transform: translateX(-50%) scale(1) translateY(-24px); }
+  }
+
+  .overlay {
+    position: fixed; inset: 0; z-index: 10;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; text-align: center; padding: 24px;
+    background: radial-gradient(ellipse at center, rgba(10,14,38,.42) 0%, rgba(8,10,28,.78) 100%);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    opacity: 0; pointer-events: none; transition: opacity .35s ease;
+  }
+  .overlay.show { opacity: 1; pointer-events: auto; }
+  .overlay h1 {
+    color: #fff; font-size: clamp(30px, 7vw, 56px); font-weight: 800; letter-spacing: -.02em;
+    text-shadow: 0 4px 30px rgba(0,0,0,.45);
+  }
+  .overlay .sub { color: rgba(255,255,255,.82); font-size: clamp(15px, 3.4vw, 20px); max-width: 30ch; line-height: 1.45; }
+  .overlay .final { color: #fff; font-size: clamp(17px, 3.6vw, 22px); font-weight: 600; }
+  .overlay .final b { color: var(--accent); font-variant-numeric: tabular-nums; }
+
+  #playAgain {
+    position: relative; margin-top: 8px;
+    border: 0; cursor: pointer; border-radius: 999px;
+    padding: 18px 52px; font-size: clamp(18px, 4vw, 24px); font-weight: 800; letter-spacing: .02em;
+    color: #1b1437; background: linear-gradient(135deg, #ffd166, #ff8e53);
+    box-shadow: 0 10px 34px rgba(255, 142, 83, .38), inset 0 -3px 0 rgba(0,0,0,.12);
+    transition: transform .12s ease, box-shadow .12s ease;
+  }
+  #playAgain:hover { transform: translateY(-2px) scale(1.03); }
+  #playAgain:active { transform: scale(.96); }
+  #retryRing {
+    position: absolute; inset: -9px; border-radius: 999px; pointer-events: none;
+    background: conic-gradient(var(--accent) calc(var(--p, 1) * 360deg), rgba(255,255,255,.14) 0deg);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+    padding: 3px;
+  }
+
+  .cta {
+    border: 0; cursor: pointer; border-radius: 999px;
+    padding: 16px 46px; font-size: clamp(17px, 3.8vw, 22px); font-weight: 800;
+    color: #1b1437; background: linear-gradient(135deg, #7bdff2, #5e8bff);
+    box-shadow: 0 10px 34px rgba(94, 139, 255, .35), inset 0 -3px 0 rgba(0,0,0,.12);
+    transition: transform .12s ease;
+  }
+  .cta:active { transform: scale(.96); }
+
+  #start .title {
+    font-size: clamp(42px, 10vw, 88px); font-weight: 900; color: #fff; letter-spacing: -.03em;
+    text-shadow: 0 6px 40px rgba(0,0,0,.5);
+  }
+  #start .title span { color: var(--accent); }
+  #start .hint { color: rgba(255,255,255,.7); font-size: 15px; }
+  footer {
+    position: fixed; bottom: max(10px, env(safe-area-inset-bottom)); left: 0; right: 0;
+    text-align: center; color: rgba(255,255,255,.38); font-size: 12px; z-index: 4;
+    pointer-events: none; letter-spacing: .03em;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="hud">
+  <div id="score">0</div>
+  <div id="best">Best<b id="bestVal">0</b></div>
+</div>
+<div id="combo"></div>
+
+<div class="overlay show" id="start">
+  <div class="title">ONE MORE <span>TRY</span></div>
+  <p class="sub">Stack the blocks. Miss the tower and it's over. How high can you go?</p>
+  <button class="cta" id="startBtn">Tap to play</button>
+  <p class="hint">or press Space</p>
+</div>
+
+<div class="overlay" id="gameover">
+  <h1 id="goHeadline">Game over</h1>
+  <p class="sub" id="goSub"></p>
+  <p class="final">Score <b id="goScore">0</b> &nbsp;·&nbsp; Best <b id="goBest">0</b></p>
+  <button id="playAgain"><div id="retryRing"></div>Play again</button>
+</div>
+
+<footer>running a live A/B experiment · powered by Flagsmith</footer>
+
+<script type="module" src="game.js"></script>
+</body>
+</html>
