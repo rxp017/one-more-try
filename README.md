@@ -9,6 +9,14 @@ That game-over moment is exactly where every mobile game fights for the next
 session — so that is what we experiment on: **which game-over message makes a
 player tap "Play again"?**
 
+## Play it
+
+The game is live on GitHub Pages: **https://rxp017.github.io/one-more-try/**
+
+## Demo video
+
+[one-more-try_720p60.mp4](https://github.com/rxp017/one-more-try/releases/download/v1.0/one-more-try_720p60.mp4) (28s, 720p60) — gameplay, the Flagsmith setup, and the real experiment results.
+
 ## The experiment
 
 **Pre-registered hypothesis:** a *near-miss* message ("You were N blocks from
