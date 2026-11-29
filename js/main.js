@@ -524,7 +524,8 @@ function tick() {
   shake = Math.max(0, shake - dt * 1.8);
   const sx = shake ? (Math.random() - 0.5) * shake * 0.3 : 0;
   const sz = shake ? (Math.random() - 0.5) * shake * 0.3 : 0;
-  camera.position.set(CAM_OFF.x + sx, camY + CAM_OFF.y, CAM_OFF.z + sz);
+  const dolly = 1 + Math.min(0.45, tower.length * 0.012); // pull back as the tower grows
+  camera.position.set(CAM_OFF.x * dolly + sx, camY + CAM_OFF.y * dolly, CAM_OFF.z * dolly + sz);
   camera.lookAt(0, camY + 1.2, 0);
   sun.position.y = camY + 14;
   sun.target.position.set(0, camY, 0);
