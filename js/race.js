@@ -693,6 +693,7 @@ function startRace() {
   $('start').classList.remove('show');
   $('results').classList.remove('show');
   $('hud').style.visibility = 'visible';
+  $('count').style.opacity = 1;
   resetRace();
   state = 'countdown';
   countdownT = 3.2;
@@ -728,6 +729,8 @@ function onPlayerFinish() {
 function showResults() {
   if (state === 'results') return;
   state = 'results';
+  $('hud').style.visibility = 'hidden';
+  $('count').textContent = '';
   rollStop();
   const variant = servedVariant(); // records the exposure (unless DEMO)
   const copyFn = VARIANT_COPY[variant] || VARIANT_COPY.control;
@@ -845,17 +848,23 @@ function botTick() {
 // Main loop
 // ---------------------------------------------------------------------------
 const clock = new THREE.Clock();
-function tick() {
-  requestAnimationFrame(tick);
-  const dt = Math.min(0.05, clock.getDelta());
+// Demo/capture-only time scale (?ts=4): raises the dt clamp so headless
+// capture environments (very low fps) still run the race at real-time pace.
+// No effect outside ?demo=1.
+const TS = DEMO ? Math.min(8, Math.max(1, Number(params.get('ts')) || 1)) : 1;
+function advance(raw) {
+  const dt = Math.min(0.05, raw);
   elapsed += dt;
 
-  if (state === 'countdown') stepCountdown(dt);
+  if (state === 'countdown') stepCountdown(Math.min(0.05 * TS, raw * TS));
   if (state === 'racing') {
-    raceClock += dt;
-    botTick();
-    for (let i = 0; i < marbles.length; i++) stepMarble(marbles[i], dt, marbles[i].player);
-    collide();
+    // demo time-scale: extra fixed sub-steps per rendered frame, stable physics
+    for (let sub = 0; sub < TS; sub++) {
+      raceClock += dt;
+      botTick();
+      for (let i = 0; i < marbles.length; i++) stepMarble(marbles[i], dt, marbles[i].player);
+      collide();
+    }
     updateHUD();
     rollUpdate(player.v);
   }
@@ -866,10 +875,26 @@ function tick() {
   stepBursts(scene, dt);
   city.tick(elapsed, dt, camLook);
   stepCamera(dt);
+}
 
+function renderFrame() {
   if (composer) composer.render();
   else renderer.render(scene, camera);
 }
+
+function tick() {
+  requestAnimationFrame(tick);
+  advance(Math.min(0.25, clock.getDelta()));
+  renderFrame();
+}
+
+// Deterministic capture hook: step the simulation N fixed frames and render
+// once. Used by the headless screenshot/recording harness (?demo=1), where
+// rAF is throttled; harmless in normal play.
+window.__step = (frames = 60) => {
+  for (let i = 0; i < frames; i++) advance(1 / 60);
+  renderFrame();
+};
 
 function resize() {
   const w = innerWidth, h = innerHeight;
@@ -917,3 +942,11 @@ window.__race = { marbles, player, get state() { return state; }, rules, get tun
     }, 8000);
   }
 })();
+
+// Capture hook: force a rule change through the real onRuleChanged pipeline.
+window.__flipRule = (k, v) => {
+  if (!(k in rules)) return;
+  const old = rules[k];
+  rules[k] = Number(v); clampRules();
+  onRuleChanged(k, old, rules[k], false);
+};
