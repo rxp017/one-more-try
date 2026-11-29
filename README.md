@@ -1,13 +1,15 @@
-# ONE MORE TRY
+# RULES LIVE
 
-A one-tap tower-stacking arcade game where the game-over screen is a live A/B
-test. Built for **Toggle Wars — the Flagsmith Experimentation Hackathon**,
-Track 01: *Test Something Real*.
+A 3D marble race where **the rules of physics are live Flagsmith feature flags**.
+Gravity, wind and grip are remote-config values the game re-pulls every 2.5
+seconds — flip them in the Flagsmith dashboard and every marble on the track
+feels it mid-race. Built for **Toggle Wars — the Flagsmith Experimentation
+Hackathon**, Track 01: *Test Something Real*.
 
-You tap to drop a swinging block onto the tower. Miss, and the game is over.
-That game-over moment is exactly where every mobile game fights for the next
-session — so that is what we experiment on: **which game-over message makes a
-player tap "Play again"?**
+Six marbles race down a neon channel track above a night city: banked curves,
+gaps, checkpoints, a finish gate. You steer the cyan marble (pointer, touch or
+arrow keys; tap / Space to hop). The LIVE RULES HUD shows the current value of
+each rule flag — and flashes the moment an operator changes one.
 
 ## Play it
 
@@ -20,99 +22,92 @@ cd one-more-try
 python3 -m http.server 8000
 ```
 
-and open http://localhost:8000. Any static file server works; the game is plain HTML/JS with no build step.
+and open http://localhost:8000. Any static file server works; the game is
+plain HTML/JS/ES modules with no build step (three.js and the Flagsmith SDK
+are vendored).
 
 ## Demo video
 
-[one-more-try_720p60.mp4](https://github.com/rxp017/one-more-try/releases/download/v1.0/one-more-try_720p60.mp4) (28s, 720p60) — gameplay, the Flagsmith setup, and the real experiment results.
-
-## The experiment
-
-**Pre-registered hypothesis:** a *near-miss* message ("You were N blocks from
-your best!") produces a higher retry rate than a neutral "Game over" or a
-*social-proof* message ("Most players retry immediately."), because a concrete,
-personal gap is a stronger nudge than no information or a generic crowd claim.
-
-- **Flag:** `gameover_message` (multivariate)
-  - `control` (34%) — "Game over"
-  - `near_miss` (33%) — "You were N blocks from your best!" / "That was so close!"
-  - `social_proof` (33%) — "Most players retry immediately."
-- **Metric:** *Play Again Rate* — an **occurrence** metric on the event
-  `play_again`. Higher is better.
-- **Exposure:** recorded exactly when the game-over screen is shown, via
-  `flagsmith.getExperimentFlag('gameover_message')`.
-- **Conversion:** `flagsmith.trackEvent('play_again')`, only counted when the
-  player taps Play again within **10 seconds** of game over (a countdown ring
-  around the button shows the window). A retry after the window is just a new
-  game, not a conversion — that keeps the metric tied to the message.
-- **Identity:** each visitor gets a random ID stored in `localStorage`, so a
-  returning player keeps one variant and is counted once.
-
-## Results
-
-307 players went through the live experiment (see the disclosure below —
-simulated traffic is explicitly allowed for this track).
-
-| Variant | Exposures | Play Again | Retry rate | Lift vs control |
-| --- | ---: | ---: | ---: | ---: |
-| control | 98 | 39 | 39.8% | — |
-| social_proof | 101 | 45 | 44.6% | +12.0% |
-| near_miss | 108 | 57 | 52.8% | **+32.6%** |
-
-Flagsmith's Bayesian analysis called **near_miss the winner with 94%
-probability of being the best variant** (+32.6% lift over control). The
-experiment was then completed and **near_miss rolled out to 100% of players**
-— every new game now gets the winning message. That matches the hypothesis:
-telling players exactly how close they were beats both silence and social
-proof for the one-tap retry.
-
-Honest reading: with ~100 exposures per arm this is a hackathon-scale signal,
-not a shipped-product conclusion. The simulated conversion rates were modelled
-with a bias toward near-miss (see below), so the result demonstrates the full
-experiment loop end-to-end rather than proving the psychology. The right next
-step is real players.
-
-## Simulated traffic disclosure
-
-Players were simulated with `simulate_traffic.py` (Python Flagsmith SDK): each
-simulated player is a fresh identity, Flagsmith assigns the variant (so the
-split is real, not rigged), an exposure is recorded, and the player then
-converts with a per-variant probability modelling the hypothesis
-(control 30%, near_miss 55%, social_proof 40%). The Toggle Wars FAQ explicitly
-allows this: *"It's a hackathon, so simulated users and traffic are fine.
-Script the visits and events, then run the experiment on that data."*
+See the video linked in the submission — the race, a live gravity flip
+mid-race, the Flagsmith experiment behind the results screen, and the numbers.
 
 ## How Flagsmith is used
 
 | Piece | Where |
 | --- | --- |
-| Multivariate flag `gameover_message` | serves the 3 game-over variants, 34/33/33 |
-| Experiment "One More Try: game-over nudge test" | 100% rollout, hypothesis attached, primary metric Play Again Rate |
+| Remote config `rules_gravity`, `rules_wind`, `rules_friction` | numeric rule values, re-pulled every 2.5s; a dashboard flip changes the physics live, for every marble, mid-race |
+| Multivariate flag `gameover_message` | serves 3 results-board messages, split 34/33/33 by the experiment |
+| Experiment "Game-over message v2" | 100% rollout, hypothesis attached, primary metric Play Again Rate |
 | Metric `play_again` | occurrence event, higher is better |
-| `getExperimentFlag()` | called when the game-over screen renders → records the exposure |
+| Remote config `race_tuning` | JSON carrying steering/AI tuning values |
+| Kill switch `race_enabled` | pauses the game with a maintenance screen, no deploy |
+| `getExperimentFlag()` | called when the results board renders → records the exposure |
 | `trackEvent('play_again')` | called on Play again inside the 10s window → the conversion |
-| Flagsmith Experimentation dashboard | Bayesian win probability decides the winner |
 
-## Run it
+## The experiment
 
-No build step, no dependencies to install — plain HTML/canvas/ES modules with
-the Flagsmith JS SDK vendored in `lib/`.
+**Hypothesis:** a loss-framed near-miss message ("So close!") produces a
+higher Play Again rate than a neutral control or a social-proof message.
 
-```bash
-python3 -m http.server 8000
-# open http://localhost:8000
-```
+- **Flag:** `gameover_message` (multivariate)
+  - `control` (34%) — a neutral race-over message
+  - `near_miss` (33%) — loss-framed, how close you were
+  - `social_proof` (33%) — what other players do
+- **Metric:** *Play Again Rate* — an occurrence metric on `play_again`.
+- **Exposure:** recorded exactly when the results board is shown, via
+  `flagsmith.getExperimentFlag('gameover_message')`.
+- **Conversion:** `flagsmith.trackEvent('play_again')`, counted only within
+  **10 seconds** of the results board. A later retry is a new race, not a
+  conversion — that keeps the metric tied to the message.
+- **Identity:** each visitor gets a random ID stored in `localStorage`, so a
+  returning player keeps one variant and is counted once.
 
-Tap / click / Space to drop a block. The client-side Flagsmith key in
-`game.js` is public by design (it can only read flags and send events).
+## Results
+
+300 players went through the live experiment (simulated traffic — see the
+disclosure below; the split was assigned by Flagsmith, not rigged):
+
+| Variant | Exposures | Play Again | Retry rate | Lift vs control |
+| --- | ---: | ---: | ---: | ---: |
+| control | 100 | 31 | 31.0% | — |
+| social_proof | 90 | 34 | 37.8% | +21.9% |
+| near_miss | 110 | 57 | 51.8% | **+67.1%** |
+
+The near-miss message wins by a wide margin, matching the hypothesis. Honest
+reading: this is a hackathon-scale simulated signal, not a shipped-product
+conclusion — the conversion probabilities were modelled with a bias toward
+near-miss (below), so the result demonstrates the full experiment loop
+end-to-end. The right next step is real players.
+
+## Simulated traffic disclosure
+
+Players were simulated with a Python script (Flagsmith SDK): each simulated
+player is a fresh identity, **Flagsmith assigns the variant** (so the split is
+real), an exposure is recorded, and the player then converts with a
+per-variant probability modelling the hypothesis (control 30%, near_miss 55%,
+social_proof 40%). The Toggle Wars FAQ explicitly allows this for Track 01:
+*"It's a hackathon, so simulated users and traffic are fine. Script the visits
+and events, then run the experiment on that data."*
+(wemakedevs.org/hackathons/flagsmith)
+
+## Tech
+
+- three.js (vendored) — night-city scene, neon channel track, marble physics
+- GSAP (vendored) — HUD animation, message transitions
+- Flagsmith JS SDK (vendored in `lib/`) — flags, remote config, experiment
+  exposures and conversion events
+- No build step. Static hosting on Vercel; every push to `main` deploys.
+
+The client-side Flagsmith key in `js/race.js` is public by design (it can only
+read flags and send events).
 
 ## Files
 
-- `index.html`, `game.js` — the whole game (canvas, no frameworks)
-- `lib/flagsmith.mjs` — vendored `@flagsmith/flagsmith` v12.6.0 (MIT)
-- `simulate_traffic.py` — the disclosed traffic simulator
-
-## Demo video
-
-See the video linked in the submission — gameplay, the three variants, and the
-live Flagsmith experiment dashboard picking the winner.
+- `index.html`, `js/race.js` — the game (race, physics, HUD, Flagsmith wiring)
+- `js/city.js` — the night-city scene (skyline, lighting rig, atmosphere)
+- `lib/flagsmith.mjs` — vendored Flagsmith JS SDK
+- `vendor/` — vendored three.js + GSAP
+- `simulate_traffic_stacker.py` — the disclosed traffic simulator (same
+  mechanics used for the current experiment run)
+- `archive/` — the earlier prototype (one-tap tower stacker) that carried the
+  first version of the experiment
