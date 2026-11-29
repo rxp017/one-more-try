@@ -655,6 +655,7 @@ function onRuleChanged(key, oldV, newV, silent) {
 function toastRule(text, key) {
   const el = $('ruletoast');
   el.textContent = text;
+  el.dataset.t0 = String(elapsed); // sim-time stamp; DEMO capture drives opacity manually
   gsap.killTweensOf(el);
   gsap.fromTo(el, { opacity: 1, scale: 0.7, y: 10 }, { opacity: 0, scale: 1.05, y: 0, duration: 1.4, ease: 'power2.out' });
 }
@@ -856,7 +857,14 @@ const TS = DEMO ? Math.min(8, Math.max(1, Number(params.get('ts')) || 1)) : 1;
 function advance(raw) {
   const dt = Math.min(0.05, raw);
   elapsed += dt;
-  if (DEMO) gsap.updateRoot(elapsed); // deterministic tweens for captures
+  if (DEMO) {
+    gsap.updateRoot(elapsed); // deterministic tweens for captures
+    const te = $('ruletoast');
+    if (te.dataset.t0) {
+      const a = elapsed - parseFloat(te.dataset.t0);
+      te.style.opacity = a < 0.45 ? 1 : Math.max(0, 1 - (a - 0.45) / 0.95);
+    }
+  }
   if (resultsDelay > 0) {
     resultsDelay -= dt;
     if (resultsDelay <= 0) showResults();
