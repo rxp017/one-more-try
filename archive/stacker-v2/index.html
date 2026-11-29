@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>ONE MORE TRY — a 3D stacker running a live Flagsmith A/B test</title>
+<meta name="description" content="A one-tap 3D tower stacker where the game-over screen is a live Flagsmith Experimentation A/B test. Built for Toggle Wars, Track 01." />
+<style>
+  @font-face {
+    font-family: 'Space Grotesk';
+    src: url('../../vendor/fonts/space-grotesk-latin.woff2') format('woff2');
+    font-weight: 300 700;
+    font-style: normal;
+    font-display: swap;
+  }
+  :root {
+    --ink: #f2efe9;
+    --dim: rgba(226, 230, 242, 0.5);
+    --faint: rgba(226, 230, 242, 0.32);
+    --accent: #ffb454;
+    --cyan: #8fd8ff;
+    --glass: rgba(13, 17, 30, 0.55);
+    --glass-edge: rgba(255, 255, 255, 0.09);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; background: #070a13; }
+  body {
+    font-family: 'Space Grotesk', 'Avenir Next', system-ui, sans-serif;
+    color: var(--ink);
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  #scene { position: fixed; inset: 0; display: block; }
+
+  .layer { position: fixed; inset: 0; pointer-events: none; }
+
+  /* HUD */
+  #hud { display: flex; flex-direction: column; align-items: center; padding-top: max(4.5vh, 26px); }
+  #score {
+    font-size: clamp(64px, 12vw, 108px); font-weight: 500; letter-spacing: -0.03em;
+    line-height: 1; font-variant-numeric: tabular-nums;
+    text-shadow: 0 2px 30px rgba(10, 14, 28, 0.9), 0 0 44px rgba(143, 216, 255, 0.18);
+  }
+  #best {
+    margin-top: 8px; font-size: 12px; letter-spacing: 0.34em; text-transform: uppercase;
+    color: var(--dim); font-weight: 500;
+  }
+  #combo {
+    margin-top: 16px; font-size: 13px; font-weight: 700; letter-spacing: 0.26em;
+    text-transform: uppercase; color: var(--accent); opacity: 0; transform: scale(0.8);
+    padding: 7px 18px; border: 1px solid rgba(255, 180, 84, 0.4); border-radius: 999px;
+    background: rgba(255, 180, 84, 0.08); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    text-shadow: 0 0 18px rgba(255, 180, 84, 0.65);
+  }
+
+  /* center toast (PERFECT etc.) */
+  #toast {
+    position: fixed; left: 50%; top: 36%; transform: translate(-50%, -50%) scale(0.6);
+    font-size: clamp(26px, 5.5vw, 48px); font-weight: 700; letter-spacing: 0.2em;
+    color: var(--accent); opacity: 0; text-shadow: 0 0 34px rgba(255, 180, 84, 0.85);
+    white-space: nowrap;
+  }
+
+  /* panels */
+  .panel {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    background: radial-gradient(ellipse at 50% 62%, rgba(6, 8, 17, 0.18) 0%, rgba(6, 8, 17, 0.72) 100%);
+    opacity: 0; pointer-events: none; transition: opacity 0.4s ease;
+    padding: 24px;
+  }
+  .panel.show { opacity: 1; pointer-events: auto; }
+  .kicker {
+    font-size: 11px; letter-spacing: 0.52em; text-transform: uppercase;
+    color: var(--cyan); font-weight: 500; opacity: 0.85; text-indent: 0.52em;
+  }
+  h1.title {
+    margin: 20px 0 8px; font-size: clamp(52px, 11vw, 104px); font-weight: 700;
+    letter-spacing: -0.02em; line-height: 0.92;
+    text-shadow: 0 6px 60px rgba(0, 0, 0, 0.6);
+  }
+  h1.title .try {
+    color: var(--accent);
+    text-shadow: 0 0 46px rgba(255, 180, 84, 0.5);
+  }
+  .sub { max-width: 430px; color: var(--dim); font-size: 15px; line-height: 1.6; margin-top: 12px; font-weight: 400; }
+  .cta {
+    margin-top: 36px; pointer-events: auto; cursor: pointer; outline: 0;
+    background: rgba(255, 180, 84, 0.1); color: var(--accent);
+    border: 1px solid rgba(255, 180, 84, 0.55);
+    font-weight: 700; font-size: 14px; letter-spacing: 0.24em; text-transform: uppercase;
+    text-indent: 0.24em; padding: 17px 46px; border-radius: 999px;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 0 44px rgba(255, 180, 84, 0.18), inset 0 0 22px rgba(255, 180, 84, 0.06);
+    transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.3, 1.2), box-shadow 0.2s ease, background 0.2s ease;
+    font-family: inherit;
+  }
+  .cta:hover { background: rgba(255, 180, 84, 0.18); box-shadow: 0 0 60px rgba(255, 180, 84, 0.3); }
+  .cta:active { transform: scale(0.93); }
+  .flagline { margin-top: 30px; font-size: 12px; color: var(--faint); letter-spacing: 0.05em; }
+  .flagline a { color: var(--dim); pointer-events: auto; text-decoration: none; border-bottom: 1px solid rgba(226, 230, 242, 0.25); padding-bottom: 1px; }
+
+  #gameover .card {
+    display: flex; flex-direction: column; align-items: center;
+    background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 24px;
+    padding: 48px 56px; max-width: min(560px, calc(100vw - 32px));
+    backdrop-filter: blur(18px) saturate(1.3); -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+  #gameover h2 { font-size: clamp(32px, 7vw, 58px); font-weight: 700; letter-spacing: -0.015em; line-height: 1.04; }
+  #gameover .go-sub { margin-top: 14px; color: var(--dim); font-size: 15px; max-width: 400px; line-height: 1.55; min-height: 24px; }
+  #gameover .go-score { margin-top: 24px; font-size: 12px; letter-spacing: 0.34em; text-transform: uppercase; color: var(--faint); }
+  #gameover .go-score b { color: var(--ink); font-size: 26px; font-weight: 500; letter-spacing: -0.01em; margin-left: 10px; }
+
+  /* about modal */
+  #about {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -46%) scale(0.96);
+    width: min(540px, calc(100vw - 40px));
+    background: var(--glass); backdrop-filter: blur(22px) saturate(1.3); -webkit-backdrop-filter: blur(22px) saturate(1.3);
+    border: 1px solid var(--glass-edge); border-radius: 22px; padding: 30px 32px;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+    opacity: 0; pointer-events: none; transition: all 0.28s cubic-bezier(0.2, 0.8, 0.3, 1); z-index: 30;
+    font-size: 14px; line-height: 1.68; color: rgba(240, 243, 250, 0.88);
+  }
+  #about.show { opacity: 1; pointer-events: auto; transform: translate(-50%, -50%) scale(1); }
+  #about h3 { font-size: 12px; letter-spacing: 0.4em; text-transform: uppercase; color: var(--accent); margin-bottom: 14px; font-weight: 700; }
+  #about p + p { margin-top: 10px; }
+  #about .close {
+    margin-top: 20px; background: none; border: 1px solid rgba(226, 230, 242, 0.22); color: var(--ink);
+    border-radius: 999px; padding: 9px 26px; cursor: pointer; font-family: inherit; font-size: 12px;
+    letter-spacing: 0.14em; text-transform: uppercase; transition: border-color 0.2s ease;
+  }
+  #about .close:hover { border-color: rgba(226, 230, 242, 0.5); }
+  #about code { color: var(--accent); font-size: 13px; }
+  #about b { font-weight: 600; }
+
+  #vignette { position: fixed; inset: 0; pointer-events: none; box-shadow: inset 0 0 200px rgba(2, 4, 10, 0.7); }
+  #flash { position: fixed; inset: 0; background: #ffe9c8; opacity: 0; pointer-events: none; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/addons/"
+  }
+}
+</script>
+<script src="../../vendor/gsap.min.js"></script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="vignette"></div>
+<div id="flash"></div>
+
+<div class="layer" id="hud" style="visibility:hidden">
+  <div id="score">0</div>
+  <div id="best">best 0</div>
+  <div id="combo">combo ×2</div>
+</div>
+<div id="toast"></div>
+
+<div class="panel show" id="start">
+  <div class="kicker">Toggle Wars · Track 01 · live Flagsmith experiment</div>
+  <h1 class="title">ONE MORE<br /><span class="try">TRY</span></h1>
+  <p class="sub">One tap drops the floor. Miss the edge and it shears away into the street.<br />How tall can you build before the night wins?</p>
+  <button class="cta" id="startBtn">Tap to build</button>
+  <div class="flagline">This game is a running A/B test · <a href="#" id="aboutLink">how it works</a></div>
+</div>
+
+<div class="panel" id="gameover">
+  <div class="card">
+    <div class="kicker">game over</div>
+    <h2 id="goHead">Game over</h2>
+    <p class="go-sub" id="goSub"></p>
+    <div class="go-score">score<b id="goScore">0</b></div>
+    <button class="cta" id="againBtn">Play again</button>
+    <div class="flagline">Your game-over message was served by a Flagsmith flag · <a href="#" id="aboutLink2">details</a></div>
+  </div>
+</div>
+
+<div class="panel" id="maintenance">
+  <div class="kicker">flagsmith kill switch</div>
+  <h2>Paused for maintenance</h2>
+  <p class="go-sub">The <b>game_enabled</b> flag is off in Flagsmith right now. Flip it back on and reload to play.</p>
+</div>
+
+<div id="about">
+  <h3>This game is an A/B test</h3>
+  <p>The game-over message you just saw is served by a multivariate <b>Flagsmith</b> flag (<code>gameover_message</code>) with three variants: a plain control, a near-miss nudge and a social-proof nudge. Flagsmith assigns every visitor a variant and records the exposure.</p>
+  <p>Tapping <b>Play again</b> sends a <code>play_again</code> conversion event to Flagsmith Experimentation, which reports which message makes more players retry, with a Bayesian win probability. The winner is rolled out to 100% with the same flag.</p>
+  <p>Game tuning (speed, perfect window, combo growth) is Flagsmith remote config, and a <code>game_enabled</code> kill switch can pause the game without a deploy.</p>
+  <button class="close" id="aboutClose">Close</button>
+</div>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

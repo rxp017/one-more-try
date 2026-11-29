@@ -20,7 +20,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 
-import flagsmith from '../lib/flagsmith.mjs';
+import flagsmith from '../../lib/flagsmith.mjs';
 
 // ---------------------------------------------------------------------------
 // Config

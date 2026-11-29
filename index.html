@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>ONE MORE TRY — a 3D stacker running a live Flagsmith A/B test</title>
-<meta name="description" content="A one-tap 3D tower stacker where the game-over screen is a live Flagsmith Experimentation A/B test. Built for Toggle Wars, Track 01." />
+<title>RULES LIVE — a marble race where physics is a feature flag</title>
+<meta name="description" content="A 3D marble race where gravity, wind and friction are Flagsmith flags flipped live mid-race. Built for Toggle Wars, Track 01." />
 <style>
   @font-face {
     font-family: 'Space Grotesk';
@@ -18,7 +18,7 @@
     --dim: rgba(226, 230, 242, 0.5);
     --faint: rgba(226, 230, 242, 0.32);
     --accent: #ffb454;
-    --cyan: #8fd8ff;
+    --cyan: #35d5ff;
     --glass: rgba(13, 17, 30, 0.55);
     --glass-edge: rgba(255, 255, 255, 0.09);
   }
@@ -32,34 +32,79 @@
     touch-action: manipulation;
   }
   #scene { position: fixed; inset: 0; display: block; }
-
   .layer { position: fixed; inset: 0; pointer-events: none; }
 
   /* HUD */
-  #hud { display: flex; flex-direction: column; align-items: center; padding-top: max(4.5vh, 26px); }
-  #score {
-    font-size: clamp(64px, 12vw, 108px); font-weight: 500; letter-spacing: -0.03em;
+  #hud { visibility: hidden; }
+  #place {
+    position: fixed; top: max(4.5vh, 26px); left: 50%; transform: translateX(-50%);
+    font-size: clamp(52px, 10vw, 92px); font-weight: 500; letter-spacing: -0.03em;
     line-height: 1; font-variant-numeric: tabular-nums;
-    text-shadow: 0 2px 30px rgba(10, 14, 28, 0.9), 0 0 44px rgba(143, 216, 255, 0.18);
+    text-shadow: 0 2px 30px rgba(10, 14, 28, 0.9), 0 0 44px rgba(53, 213, 255, 0.25);
   }
-  #best {
-    margin-top: 8px; font-size: 12px; letter-spacing: 0.34em; text-transform: uppercase;
-    color: var(--dim); font-weight: 500;
+  #speed {
+    position: fixed; top: calc(max(4.5vh, 26px) + clamp(56px, 10.5vw, 96px)); left: 50%; transform: translateX(-50%);
+    font-size: 12px; letter-spacing: 0.34em; text-transform: uppercase; color: var(--dim); font-weight: 500;
   }
-  #combo {
-    margin-top: 16px; font-size: 13px; font-weight: 700; letter-spacing: 0.26em;
-    text-transform: uppercase; color: var(--accent); opacity: 0; transform: scale(0.8);
-    padding: 7px 18px; border: 1px solid rgba(255, 180, 84, 0.4); border-radius: 999px;
-    background: rgba(255, 180, 84, 0.08); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-    text-shadow: 0 0 18px rgba(255, 180, 84, 0.65);
+  #progress {
+    position: fixed; top: calc(max(4.5vh, 26px) + clamp(76px, 14vw, 128px)); left: 50%; transform: translateX(-50%);
+    width: min(300px, 52vw); height: 2px; background: rgba(226, 230, 242, 0.14); border-radius: 2px;
+  }
+  #progressFill {
+    height: 100%; width: 0%; border-radius: 2px;
+    background: linear-gradient(90deg, var(--cyan), var(--accent));
+    box-shadow: 0 0 12px rgba(53, 213, 255, 0.6);
+    transition: width 0.2s linear;
   }
 
-  /* center toast (PERFECT etc.) */
-  #toast {
-    position: fixed; left: 50%; top: 36%; transform: translate(-50%, -50%) scale(0.6);
-    font-size: clamp(26px, 5.5vw, 48px); font-weight: 700; letter-spacing: 0.2em;
-    color: var(--accent); opacity: 0; text-shadow: 0 0 34px rgba(255, 180, 84, 0.85);
+  /* LIVE RULES card stack */
+  #rules {
+    position: fixed; top: max(4.5vh, 26px); left: max(4vw, 18px);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  #rules .head {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 2px;
+    font-size: 10px; letter-spacing: 0.4em; text-transform: uppercase; color: var(--cyan); font-weight: 700;
+  }
+  #rules .dot {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--cyan);
+    box-shadow: 0 0 10px var(--cyan); animation: pulse 2.2s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  .rule-card {
+    display: flex; align-items: baseline; gap: 10px;
+    background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 12px;
+    padding: 9px 14px; min-width: 148px;
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    transition: border-color 0.3s ease, box-shadow 0.3s ease;
+  }
+  .rule-card .k { font-size: 10px; letter-spacing: 0.28em; color: var(--dim); font-weight: 500; }
+  .rule-card .v { font-size: 20px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; margin-left: auto; }
+  .rule-card .u { font-size: 10px; color: var(--faint); }
+  .rule-card.flip {
+    animation: cardflip 0.7s cubic-bezier(0.2, 0.8, 0.3, 1);
+    border-color: var(--cyan);
+    box-shadow: 0 0 30px rgba(53, 213, 255, 0.35);
+  }
+  @keyframes cardflip {
+    0% { transform: rotateX(0); }
+    35% { transform: rotateX(-88deg) scale(1.04); }
+    100% { transform: rotateX(0); }
+  }
+
+  /* rule-change toast */
+  #ruletoast {
+    position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%) scale(0.7);
+    font-size: clamp(22px, 4.5vw, 40px); font-weight: 700; letter-spacing: 0.18em;
+    color: var(--cyan); opacity: 0; text-shadow: 0 0 34px rgba(53, 213, 255, 0.85);
     white-space: nowrap;
+  }
+
+  /* countdown */
+  #count {
+    position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%);
+    font-size: clamp(80px, 18vw, 170px); font-weight: 700; letter-spacing: -0.02em;
+    color: var(--ink); text-shadow: 0 0 60px rgba(53, 213, 255, 0.4); pointer-events: none;
   }
 
   /* panels */
@@ -76,15 +121,15 @@
     color: var(--cyan); font-weight: 500; opacity: 0.85; text-indent: 0.52em;
   }
   h1.title {
-    margin: 20px 0 8px; font-size: clamp(52px, 11vw, 104px); font-weight: 700;
-    letter-spacing: -0.02em; line-height: 0.92;
+    margin: 20px 0 8px; font-size: clamp(48px, 10vw, 96px); font-weight: 700;
+    letter-spacing: -0.02em; line-height: 0.94;
     text-shadow: 0 6px 60px rgba(0, 0, 0, 0.6);
   }
-  h1.title .try {
+  h1.title .live {
     color: var(--accent);
     text-shadow: 0 0 46px rgba(255, 180, 84, 0.5);
   }
-  .sub { max-width: 430px; color: var(--dim); font-size: 15px; line-height: 1.6; margin-top: 12px; font-weight: 400; }
+  .sub { max-width: 440px; color: var(--dim); font-size: 15px; line-height: 1.6; margin-top: 12px; font-weight: 400; }
   .cta {
     margin-top: 36px; pointer-events: auto; cursor: pointer; outline: 0;
     background: rgba(255, 180, 84, 0.1); color: var(--accent);
@@ -101,22 +146,33 @@
   .flagline { margin-top: 30px; font-size: 12px; color: var(--faint); letter-spacing: 0.05em; }
   .flagline a { color: var(--dim); pointer-events: auto; text-decoration: none; border-bottom: 1px solid rgba(226, 230, 242, 0.25); padding-bottom: 1px; }
 
-  #gameover .card {
+  /* results */
+  #results .card {
     display: flex; flex-direction: column; align-items: center;
     background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 24px;
-    padding: 48px 56px; max-width: min(560px, calc(100vw - 32px));
+    padding: 42px 48px; max-width: min(560px, calc(100vw - 32px)); width: min(560px, calc(100vw - 32px));
     backdrop-filter: blur(18px) saturate(1.3); -webkit-backdrop-filter: blur(18px) saturate(1.3);
     box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
-  #gameover h2 { font-size: clamp(32px, 7vw, 58px); font-weight: 700; letter-spacing: -0.015em; line-height: 1.04; }
-  #gameover .go-sub { margin-top: 14px; color: var(--dim); font-size: 15px; max-width: 400px; line-height: 1.55; min-height: 24px; }
-  #gameover .go-score { margin-top: 24px; font-size: 12px; letter-spacing: 0.34em; text-transform: uppercase; color: var(--faint); }
-  #gameover .go-score b { color: var(--ink); font-size: 26px; font-weight: 500; letter-spacing: -0.01em; margin-left: 10px; }
+  #results h2 { font-size: clamp(30px, 6.5vw, 52px); font-weight: 700; letter-spacing: -0.015em; line-height: 1.04; }
+  #results .go-sub { margin-top: 12px; color: var(--dim); font-size: 15px; max-width: 420px; line-height: 1.55; min-height: 24px; }
+  #board { margin-top: 22px; width: 100%; display: flex; flex-direction: column; gap: 4px; }
+  #board .row {
+    display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center;
+    padding: 8px 14px; border-radius: 10px; font-size: 14px; letter-spacing: 0.12em;
+    color: var(--dim); background: rgba(255, 255, 255, 0.03);
+  }
+  #board .row.me {
+    color: var(--ink); background: rgba(53, 213, 255, 0.1);
+    border: 1px solid rgba(53, 213, 255, 0.35);
+  }
+  #board .row span:first-child { font-weight: 700; }
+  #board .row span:last-child { font-variant-numeric: tabular-nums; }
 
   /* about modal */
   #about {
     position: fixed; left: 50%; top: 50%; transform: translate(-50%, -46%) scale(0.96);
-    width: min(540px, calc(100vw - 40px));
+    width: min(560px, calc(100vw - 40px));
     background: var(--glass); backdrop-filter: blur(22px) saturate(1.3); -webkit-backdrop-filter: blur(22px) saturate(1.3);
     border: 1px solid var(--glass-edge); border-radius: 22px; padding: 30px 32px;
     box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
@@ -153,46 +209,55 @@
 <div id="vignette"></div>
 <div id="flash"></div>
 
-<div class="layer" id="hud" style="visibility:hidden">
-  <div id="score">0</div>
-  <div id="best">best 0</div>
-  <div id="combo">combo ×2</div>
+<div class="layer" id="rulesLayer">
+  <div id="rules">
+    <div class="head"><span class="dot"></span>LIVE RULES · FLAGSMITH</div>
+    <div class="rule-card" id="card-gravity"><span class="k">GRAVITY</span><span class="v" id="rule-gravity">9.8</span><span class="u">m/s²</span></div>
+    <div class="rule-card" id="card-wind"><span class="k">WIND</span><span class="v" id="rule-wind">0</span><span class="u">m/s</span></div>
+    <div class="rule-card" id="card-friction"><span class="k">GRIP</span><span class="v" id="rule-friction">1.0</span><span class="u">×</span></div>
+  </div>
 </div>
-<div id="toast"></div>
+<div class="layer" id="hud">
+  <div id="place">1/6</div>
+  <div id="speed">0 km/h</div>
+  <div id="progress"><div id="progressFill"></div></div>
+</div>
+<div id="ruletoast"></div>
+<div id="count"></div>
 
 <div class="panel show" id="start">
   <div class="kicker">Toggle Wars · Track 01 · live Flagsmith experiment</div>
-  <h1 class="title">ONE MORE<br /><span class="try">TRY</span></h1>
-  <p class="sub">One tap drops the floor. Miss the edge and it shears away into the street.<br />How tall can you build before the night wins?</p>
-  <button class="cta" id="startBtn">Tap to build</button>
-  <div class="flagline">This game is a running A/B test · <a href="#" id="aboutLink">how it works</a></div>
+  <h1 class="title">RULES<br /><span class="live">LIVE</span></h1>
+  <p class="sub">Six marbles. One sky track. Gravity, wind and grip are feature flags, flipped live while you race.<br />Move to steer. Tap to hop.</p>
+  <button class="cta" id="startBtn">Race</button>
+  <div class="flagline">This race is a running A/B test · <a href="#" id="aboutLink">how it works</a></div>
 </div>
 
-<div class="panel" id="gameover">
+<div class="panel" id="results">
   <div class="card">
-    <div class="kicker">game over</div>
-    <h2 id="goHead">Game over</h2>
-    <p class="go-sub" id="goSub"></p>
-    <div class="go-score">score<b id="goScore">0</b></div>
-    <button class="cta" id="againBtn">Play again</button>
-    <div class="flagline">Your game-over message was served by a Flagsmith flag · <a href="#" id="aboutLink2">details</a></div>
+    <div class="kicker">race over</div>
+    <h2 id="resHead">Race over</h2>
+    <p class="go-sub" id="resSub"></p>
+    <div id="board"></div>
+    <button class="cta" id="againBtn">Race again</button>
+    <div class="flagline">Your results message was served by a Flagsmith flag · <a href="#" id="aboutLink2">details</a></div>
   </div>
 </div>
 
 <div class="panel" id="maintenance">
   <div class="kicker">flagsmith kill switch</div>
   <h2>Paused for maintenance</h2>
-  <p class="go-sub">The <b>game_enabled</b> flag is off in Flagsmith right now. Flip it back on and reload to play.</p>
+  <p class="go-sub">The <b>race_enabled</b> flag is off in Flagsmith right now. Flip it back on and the race resumes.</p>
 </div>
 
 <div id="about">
-  <h3>This game is an A/B test</h3>
-  <p>The game-over message you just saw is served by a multivariate <b>Flagsmith</b> flag (<code>gameover_message</code>) with three variants: a plain control, a near-miss nudge and a social-proof nudge. Flagsmith assigns every visitor a variant and records the exposure.</p>
-  <p>Tapping <b>Play again</b> sends a <code>play_again</code> conversion event to Flagsmith Experimentation, which reports which message makes more players retry, with a Bayesian win probability. The winner is rolled out to 100% with the same flag.</p>
-  <p>Game tuning (speed, perfect window, combo growth) is Flagsmith remote config, and a <code>game_enabled</code> kill switch can pause the game without a deploy.</p>
+  <h3>This race runs on feature flags</h3>
+  <p><b>Gravity, wind and grip are live Flagsmith remote-config flags</b> (<code>rules_gravity</code>, <code>rules_wind</code>, <code>rules_friction</code>). The game re-pulls them every couple of seconds; when a race director flips them in the Flagsmith dashboard, every marble on the track feels it within a heartbeat — moon gravity sends the field floating, ice grip sends it sliding.</p>
+  <p>The message on this results board is a multivariate <b>Flagsmith experiment</b> (<code>gameover_message</code>): control, near-miss or social-proof. Showing the board records the exposure; tapping <b>Race again</b> sends a <code>play_again</code> conversion. Flagsmith reports which message brings racers back, with a Bayesian win probability.</p>
+  <p>Race tuning is remote config (<code>race_tuning</code>) and <code>race_enabled</code> is a kill switch that pauses the game without a deploy.</p>
   <button class="close" id="aboutClose">Close</button>
 </div>
 
-<script type="module" src="./js/main.js"></script>
+<script type="module" src="./js/race.js"></script>
 </body>
 </html>
