@@ -695,6 +695,7 @@ function startRace() {
   $('start').classList.remove('show');
   $('results').classList.remove('show');
   $('hud').style.visibility = 'visible';
+  syncVeil();
   $('count').style.opacity = 1;
   resetRace();
   state = 'countdown';
@@ -745,6 +746,7 @@ function showResults() {
   }).join('');
   $('board').innerHTML = rows;
   $('results').classList.add('show');
+  syncVeil();
 }
 
 function showMaintenance() {
@@ -754,12 +756,21 @@ function showMaintenance() {
   $('maintenance').classList.add('show');
   $('start').classList.remove('show');
   $('hud').style.visibility = 'hidden';
+  syncVeil();
 }
 function hideMaintenance() {
   if (state !== 'maintenance') return;
   state = 'start';
   $('maintenance').classList.remove('show');
   $('start').classList.add('show');
+  syncVeil();
+}
+// Fade the rules stack while a full-screen panel covers it.
+function syncVeil() {
+  const covered = $('results').classList.contains('show') ||
+    $('maintenance').classList.contains('show') ||
+    $('about').classList.contains('show');
+  document.body.classList.toggle('veil', covered);
 }
 
 // ---------------------------------------------------------------------------
@@ -809,16 +820,40 @@ addEventListener('pointermove', (e) => {
   pointer.y = -((e.clientY / innerHeight) * 2 - 1);
   if (state === 'racing') player.steer = THREE.MathUtils.clamp(pointer.x * 1.4, -1, 1);
 });
+function tryHop() {
+  if (state !== 'racing' || player.hopCooldown > 0 || player.air) return;
+  player.hopCooldown = 0.9;
+  player.air = true;
+  const f = frameAt(player.s);
+  player.airPos.copy(player.mesh.position);
+  player.airVel.copy(f.t).multiplyScalar(Math.max(3.5, player.v)).addScaledVector(f.up, tuning.hopImpulse);
+  SFX.hop();
+}
+// Touch: hold-and-drag steers, a quick tap hops. Mouse: move steers, click hops.
+// A touch pointerdown must NOT hop (that's how steering starts), and lifting
+// the finger must reset steer, otherwise the marble keeps turning on its own.
+let touchId = null, touchStart = null;
 addEventListener('pointerdown', (e) => {
   if (e.target.closest('button') || e.target.closest('a') || e.target.closest('#about')) return;
-  if (state === 'racing' && player.hopCooldown <= 0 && !player.air) {
-    player.hopCooldown = 0.9;
-    player.air = true;
-    const f = frameAt(player.s);
-    player.airPos.copy(player.mesh.position);
-    player.airVel.copy(f.t).multiplyScalar(Math.max(3.5, player.v)).addScaledVector(f.up, tuning.hopImpulse);
-    SFX.hop();
+  if (e.pointerType === 'touch') {
+    if (touchId === null) {
+      touchId = e.pointerId;
+      touchStart = { x: e.clientX, y: e.clientY, t: performance.now() };
+    }
+    return;
   }
+  tryHop();
+});
+addEventListener('pointerup', (e) => {
+  if (e.pointerType !== 'touch' || e.pointerId !== touchId) return;
+  const dt = performance.now() - touchStart.t;
+  const moved = Math.hypot(e.clientX - touchStart.x, e.clientY - touchStart.y);
+  if (dt < 260 && moved < 14) tryHop();
+  touchId = null; touchStart = null;
+  player.steer = 0;
+});
+addEventListener('pointercancel', (e) => {
+  if (e.pointerId === touchId) { touchId = null; touchStart = null; player.steer = 0; }
 });
 addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code === 'Enter') {
@@ -833,9 +868,9 @@ addEventListener('keyup', (e) => {
 });
 $('startBtn').addEventListener('click', startRace);
 $('againBtn').addEventListener('click', () => { trackRaceAgain(); startRace(); });
-$('aboutLink').addEventListener('click', (e) => { e.preventDefault(); $('about').classList.add('show'); });
-$('aboutLink2').addEventListener('click', (e) => { e.preventDefault(); $('about').classList.add('show'); });
-$('aboutClose').addEventListener('click', () => $('about').classList.remove('show'));
+$('aboutLink').addEventListener('click', (e) => { e.preventDefault(); $('about').classList.add('show'); syncVeil(); });
+$('aboutLink2').addEventListener('click', (e) => { e.preventDefault(); $('about').classList.add('show'); syncVeil(); });
+$('aboutClose').addEventListener('click', () => { $('about').classList.remove('show'); syncVeil(); });
 
 // ---------------------------------------------------------------------------
 // Bot (capture): player marble uses the same AI steering
