@@ -9,12 +9,16 @@
 //      from the game_tuning flag value (JSON), live-editable without a deploy.
 //   3. Kill switch: the boolean game_enabled flag can pause the game.
 //
-// Rendering: three.js (vendored, no build step) + GSAP for UI motion.
+// Art direction: a night-city build site. Floors are lit storeys with
+// procedural window facades, stacked over a wet reflective street, ringed by
+// a foggy skyline, streetlamps and a crane with a blinking warning light.
+// Rendering: three.js (vendored, no build step) + GSAP for motion.
 
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 
 import flagsmith from '../lib/flagsmith.mjs';
 
@@ -157,90 +161,369 @@ const SFX = {
 };
 
 // ---------------------------------------------------------------------------
-// three.js scene
+// Procedural textures — window facades, asphalt, glows
+// ---------------------------------------------------------------------------
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+// A facade = a color map (dark concrete + window frames) and an emissive map
+// (only the lit windows). warmRatio shifts lit windows from amber to cool.
+function makeFacade(seed, warmRatio = 0.72) {
+  let s = seed;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const COLS = 7, ROWS = 3;
+  const color = canvasTex(512, 216, (g, W, H) => {
+    const base = 26 + Math.floor(rnd() * 14);
+    g.fillStyle = `rgb(${base},${base + 3},${base + 9})`;
+    g.fillRect(0, 0, W, H);
+    // faint floor slabs
+    g.fillStyle = 'rgba(255,255,255,0.05)';
+    for (let r = 0; r <= ROWS; r++) g.fillRect(0, Math.round(r * H / ROWS) - 1, W, 2);
+    const cw = W / COLS, ch = H / ROWS;
+    for (let cx = 0; cx < COLS; cx++) for (let ry = 0; ry < ROWS; ry++) {
+      const x = cx * cw + cw * 0.18, y = ry * ch + ch * 0.16, w = cw * 0.64, h = ch * 0.68;
+      g.fillStyle = 'rgba(6,8,14,0.9)';
+      g.fillRect(x, y, w, h);
+      if (rnd() < 0.12) { // dim ambient interior, barely on
+        g.fillStyle = 'rgba(140,120,90,0.16)';
+        g.fillRect(x, y, w, h);
+      }
+    }
+  });
+  const emissive = canvasTex(512, 216, (g, W, H) => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+    const cw = W / COLS, ch = H / ROWS;
+    for (let cx = 0; cx < COLS; cx++) for (let ry = 0; ry < ROWS; ry++) {
+      const r = rnd();
+      if (r > 0.42) continue; // most windows dark
+      const warm = rnd() < warmRatio;
+      const b = 0.35 + rnd() * 0.65;
+      const x = cx * cw + cw * 0.18, y = ry * ch + ch * 0.16, w = cw * 0.64, h = ch * 0.68;
+      g.fillStyle = warm
+        ? `rgba(${Math.round(255 * b)},${Math.round(178 * b)},${Math.round(96 * b)},1)`
+        : `rgba(${Math.round(150 * b)},${Math.round(196 * b)},${Math.round(255 * b)},1)`;
+      g.fillRect(x, y, w, h);
+      if (rnd() < 0.3) { // half-curtained window
+        g.fillStyle = 'rgba(0,0,0,0.55)';
+        g.fillRect(x, y, w, h * (0.3 + rnd() * 0.4));
+      }
+    }
+  });
+  return { color, emissive };
+}
+
+const FACADES = [];
+for (let i = 0; i < 8; i++) FACADES.push(makeFacade(97 + i * 131, 0.72 - i * 0.03));
+const FACADE_TINTS = [0xcfd4dd, 0xbfc7d6, 0xd8cfc0, 0xb2bccb, 0xc9c2b4, 0xbcc4d2, 0xd2c9bd, 0xc4ccd8];
+
+const SKYLINE_TEX = (() => {
+  const f = makeFacade(1234, 0.66);
+  return f;
+})();
+
+const ASPHALT_TEX = canvasTex(256, 256, (g, W, H) => {
+  g.fillStyle = '#070910'; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 900; i++) {
+    const a = Math.random() * 0.05;
+    g.fillStyle = `rgba(200,210,230,${a})`;
+    g.fillRect(Math.random() * W, Math.random() * H, 1.4, 1.4);
+  }
+});
+ASPHALT_TEX.wrapS = ASPHALT_TEX.wrapT = THREE.RepeatWrapping;
+ASPHALT_TEX.repeat.set(9, 9);
+
+const GLOW_TEX = (() => {
+  const t = canvasTex(128, 128, (g) => {
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.35, 'rgba(255,255,255,0.5)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+  });
+  return t;
+})();
+
+const CONE_TEX = canvasTex(64, 256, (g, W, H) => {
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, 'rgba(255,255,255,0.85)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+});
+
+// ---------------------------------------------------------------------------
+// three.js scene — night build site
 // ---------------------------------------------------------------------------
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !LITE });
 renderer.setPixelRatio(LITE ? 1 : Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = !LITE;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x0b0e1a, 17, 44);
+scene.fog = new THREE.FogExp2(0x0a1020, 0.019);
 
-const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
-const CAM_OFF = new THREE.Vector3(9, 9.5, 9);
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 240);
+const CAM_OFF = new THREE.Vector3(9.5, 9.0, 9.5);
 
-const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x30231d, 0.85);
+// lighting: cool moon key + warm site lights
+const hemi = new THREE.HemisphereLight(0x44598c, 0x10121c, 0.95);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff1dd, 2.2);
-sun.position.set(6, 14, 4);
-sun.castShadow = !LITE;
-sun.shadow.mapSize.set(LITE ? 512 : 2048, LITE ? 512 : 2048);
-sun.shadow.camera.left = -10; sun.shadow.camera.right = 10;
-sun.shadow.camera.top = 16; sun.shadow.camera.bottom = -4;
-sun.shadow.bias = -0.0004;
-scene.add(sun);
-const rim = new THREE.DirectionalLight(0x7fd4ff, 0.5);
-rim.position.set(-8, 6, -6);
+const moonLight = new THREE.DirectionalLight(0x9db8ff, 1.5);
+moonLight.position.set(-14, 22, -10);
+moonLight.castShadow = !LITE;
+moonLight.shadow.mapSize.set(LITE ? 512 : 2048, LITE ? 512 : 2048);
+moonLight.shadow.camera.left = -12; moonLight.shadow.camera.right = 12;
+moonLight.shadow.camera.top = 18; moonLight.shadow.camera.bottom = -4;
+moonLight.shadow.bias = -0.0004;
+scene.add(moonLight);
+const rim = new THREE.DirectionalLight(0x6fb7ff, 0.55);
+rim.position.set(10, 7, -12);
 scene.add(rim);
+// warm uplight from the site itself
+const siteGlow = new THREE.PointLight(0xffa95c, 44, 26, 2);
+siteGlow.position.set(0, 1.4, 0);
+scene.add(siteGlow);
+// perfect-drop flash light (reused)
+const flashLight = new THREE.PointLight(0xffd9a0, 0, 16, 2);
+scene.add(flashLight);
 
-// ground
-const ground = new THREE.Mesh(
-  new THREE.CylinderGeometry(30, 30, 0.5, 48),
-  new THREE.MeshLambertMaterial({ color: 0x0d1024 })
+// wet street: real planar reflection under a dimming asphalt overlay
+if (!LITE) {
+  const reflector = new Reflector(new THREE.CircleGeometry(34, 48), {
+    textureWidth: 512, textureHeight: 512,
+    color: 0x8b96ad, clipBias: 0.003,
+  });
+  reflector.rotation.x = -Math.PI / 2;
+  reflector.position.y = 0.0;
+  scene.add(reflector);
+}
+const asphalt = new THREE.Mesh(
+  new THREE.CircleGeometry(34, 48),
+  new THREE.MeshStandardMaterial({
+    map: ASPHALT_TEX, color: 0x6a7387, roughness: 0.55, metalness: 0.35,
+    transparent: true, opacity: LITE ? 1 : 0.55,
+  })
 );
-ground.position.y = -0.75;
-ground.receiveShadow = true;
-scene.add(ground);
+asphalt.rotation.x = -Math.PI / 2;
+asphalt.position.y = 0.012;
+asphalt.receiveShadow = true;
+scene.add(asphalt);
+const outerGround = new THREE.Mesh(
+  new THREE.CircleGeometry(120, 32),
+  new THREE.MeshBasicMaterial({ color: 0x05070d })
+);
+outerGround.rotation.x = -Math.PI / 2;
+outerGround.position.y = -0.02;
+scene.add(outerGround);
 
-// bloom (soft glow on emissive bursts); falls back to plain rendering
+// night sky dome
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: {
+    top: { value: new THREE.Color(0x030510) },
+    bottom: { value: new THREE.Color(0x16213c) },
+    warm: { value: new THREE.Color(0x2a1a2e) },  // horizon city-glow
+  },
+  vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform vec3 top; uniform vec3 bottom; uniform vec3 warm; varying vec3 vP;
+    void main(){
+      float h = normalize(vP).y * 0.5 + 0.5;
+      vec3 base = mix(bottom, top, pow(clamp(h * 1.35, 0.0, 1.0), 0.72));
+      float horizon = pow(1.0 - abs(normalize(vP).y), 6.0);
+      gl_FragColor = vec4(base + warm * horizon, 1.0);
+    }`,
+});
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(110, 24, 16), skyMat);
+scene.add(skyDome);
+// game-over dawn shift targets
+const skyTargets = { bottom: new THREE.Color(0x16213c), warm: new THREE.Color(0x2a1a2e) };
+
+// stars
+{
+  const N = LITE ? 250 : 600;
+  const p = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const a = Math.random() * Math.PI * 2, e = Math.random() * Math.PI * 0.42 + 0.08;
+    const r = 100;
+    p[i * 3] = Math.cos(a) * Math.cos(e) * r;
+    p[i * 3 + 1] = Math.sin(e) * r;
+    p[i * 3 + 2] = Math.sin(a) * Math.cos(e) * r;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  const m = new THREE.PointsMaterial({
+    size: 0.7, map: GLOW_TEX, transparent: true, opacity: 0.9,
+    blending: THREE.AdditiveBlending, depthWrite: false, color: 0xcfd9ff, fog: false, sizeAttenuation: true,
+  });
+  scene.add(new THREE.Points(g, m));
+}
+
+// moon: glowing disc + halo (bloom does the rest)
+{
+  const moon = new THREE.Mesh(
+    new THREE.CircleGeometry(3.4, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false })
+  );
+  moon.position.set(-42, 52, -68);
+  moon.lookAt(0, 10, 0);
+  scene.add(moon);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: GLOW_TEX, color: 0xaec4ff, transparent: true, opacity: 0.65,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+  }));
+  halo.scale.setScalar(26);
+  halo.position.copy(moon.position);
+  scene.add(halo);
+}
+
+// skyline ring: instanced dark towers with lit windows in the fog
+{
+  const N = LITE ? 46 : 96;
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x46506a, roughness: 0.9,
+    emissiveMap: SKYLINE_TEX.emissive, emissive: 0xffffff, emissiveIntensity: 1.15,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x1c2230, roughness: 0.95 });
+  const mats = [mat, mat, roofMat, roofMat, mat, mat];
+  const inst = new THREE.InstancedMesh(geo, mats, N);
+  const M = new THREE.Matrix4(), P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3();
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2 + Math.random() * 0.06;
+    const r = 46 + Math.random() * 40;
+    const w = 4 + Math.random() * 7, h = 5 + Math.random() * 13, d = 4 + Math.random() * 7;
+    P.set(Math.cos(a) * r, h / 2 - 0.1, Math.sin(a) * r);
+    Q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI);
+    S.set(w, h, d);
+    M.compose(P, Q, S);
+    inst.setMatrixAt(i, M);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  scene.add(inst);
+}
+
+// streetlamps: pole + warm head + visible cone + point light
+const lampCones = [];
+function streetlamp(x, z) {
+  const g = new THREE.Group();
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a2f3c, roughness: 0.6, metalness: 0.6 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 5.4, 8), poleMat);
+  pole.position.y = 2.7;
+  g.add(pole);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.07, 0.07), poleMat);
+  arm.position.set(0.4 * -Math.sign(x || 1), 5.35, 0);
+  g.add(arm);
+  const headMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1d26, emissive: 0xffb15e, emissiveIntensity: 3.4, roughness: 0.4,
+  });
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.16), headMat);
+  head.position.set(0.8 * -Math.sign(x || 1), 5.3, 0);
+  g.add(head);
+  const cone = new THREE.Mesh(
+    new THREE.ConeGeometry(1.7, 5.3, 20, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xffb15e, alphaMap: CONE_TEX, transparent: true, opacity: 0.16,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    })
+  );
+  cone.position.set(head.position.x, 2.65, 0);
+  g.add(cone);
+  lampCones.push(cone);
+  if (!LITE) {
+    const pl = new THREE.PointLight(0xffa95c, 34, 22, 2);
+    pl.position.copy(head.position);
+    g.add(pl);
+  }
+  g.position.set(x, 0, z);
+  g.rotation.y = Math.atan2(x, z); // arm leans toward the site
+  scene.add(g);
+}
+streetlamp(6.4, 3.2);
+streetlamp(-5.4, 5.4);
+streetlamp(2.2, -6.8);
+
+// construction crane behind the tower, red warning light blinking
+let craneBeacon;
+{
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x232833, roughness: 0.7, metalness: 0.4 });
+  const mast = new THREE.Mesh(new THREE.BoxGeometry(0.55, 15, 0.55), mat);
+  mast.position.y = 7.5;
+  g.add(mast);
+  const jib = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.4, 0.4), mat);
+  jib.position.set(3.4, 14.6, 0);
+  g.add(jib);
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.5, 0.5), mat);
+  counter.position.set(-1.9, 14.6, 0);
+  g.add(counter);
+  const apex = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.8, 0.3), mat);
+  apex.position.y = 15.6;
+  g.add(apex);
+  const tie1 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 6.4, 0.06), mat);
+  tie1.position.set(3.9, 15.0, 0); tie1.rotation.z = -1.12;
+  g.add(tie1);
+  const tie2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 3.6, 0.06), mat);
+  tie2.position.set(-1.5, 15.2, 0); tie2.rotation.z = 0.94;
+  g.add(tie2);
+  const hookCable = new THREE.Mesh(new THREE.BoxGeometry(0.03, 3.2, 0.03), mat);
+  hookCable.position.set(6.6, 12.9, 0);
+  g.add(hookCable);
+  const hook = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), mat);
+  hook.position.set(6.6, 11.2, 0);
+  g.add(hook);
+  craneBeacon = new THREE.Mesh(
+    new THREE.SphereGeometry(0.14, 10, 10),
+    new THREE.MeshStandardMaterial({ color: 0x1a0505, emissive: 0xff2a22, emissiveIntensity: 4 })
+  );
+  craneBeacon.position.set(8.1, 14.85, 0);
+  g.add(craneBeacon);
+  g.position.set(-8.5, 0, -10.5);
+  g.rotation.y = 0.5;
+  scene.add(g);
+}
+
+// drifting dust / bokeh in the lamplight
+let dust, dustVel;
+{
+  const N = LITE ? 60 : 150;
+  const p = new Float32Array(N * 3);
+  dustVel = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    p[i * 3] = (Math.random() - 0.5) * 26;
+    p[i * 3 + 1] = Math.random() * 16;
+    p[i * 3 + 2] = (Math.random() - 0.5) * 26;
+    dustVel[i] = 0.12 + Math.random() * 0.3;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  const m = new THREE.PointsMaterial({
+    size: 0.07, map: GLOW_TEX, transparent: true, opacity: 0.55,
+    blending: THREE.AdditiveBlending, depthWrite: false, color: 0xffd9a8,
+  });
+  dust = new THREE.Points(g, m);
+  scene.add(dust);
+}
+
+// bloom (soft glow on windows and bursts); falls back to plain rendering
 let composer = null, bloomPass = null;
 try {
   composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  bloomPass = new UnrealBloomPass(new THREE.Vector2(LITE ? 360 : 720, LITE ? 560 : 1120), 0.55, 0.7, 0.82);
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(LITE ? 360 : 720, LITE ? 560 : 1120), 0.72, 0.62, 0.74);
   composer.addPass(bloomPass);
 } catch (e) { composer = null; }
-
-// gradient sky dome (two-color shader, lerped per frame)
-const skyMat = new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: { top: { value: new THREE.Color(0x05060f) }, bottom: { value: new THREE.Color(0x1a2040) } },
-  vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h = normalize(vP).y * 0.5 + 0.5; gl_FragColor = vec4(mix(bottom, top, pow(h, 0.75)), 1.0); }',
-});
-const skyDome = new THREE.Mesh(new THREE.SphereGeometry(90, 24, 16), skyMat);
-scene.add(skyDome);
-
-// palette: hue drifts as the tower climbs (dawn -> noon -> dusk -> night)
-function paletteFor(height) {
-  const h = (0.62 + height * 0.012) % 1;         // block hue
-  const skyH = (0.66 + height * 0.006) % 1;      // sky hue drifts slower
-  const nightness = Math.min(1, height / 60);    // sky darkens with height
-  return {
-    block: new THREE.Color().setHSL(h, 0.72, 0.56),
-    blockTop: new THREE.Color().setHSL(h, 0.85, 0.66),
-    skyTop: new THREE.Color().setHSL(skyH, 0.6, 0.045 + (1 - nightness) * 0.02),
-    skyBottom: new THREE.Color().setHSL((skyH + 0.06) % 1, 0.55, 0.13 - nightness * 0.05),
-    fog: new THREE.Color().setHSL((skyH + 0.06) % 1, 0.5, 0.10 - nightness * 0.045),
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Particles (custom burst pool)
 // ---------------------------------------------------------------------------
-const PARTICLE_TEX = (() => {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.4, 'rgba(255,255,255,0.6)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(c);
-})();
-
 const bursts = [];
 function burst(pos, color, count = 46, power = 3.4) {
   const geo = new THREE.BufferGeometry();
@@ -253,7 +536,7 @@ function burst(pos, color, count = 46, power = 3.4) {
   }
   geo.setAttribute('position', new THREE.BufferAttribute(p, 3));
   const mat = new THREE.PointsMaterial({
-    size: 0.16, map: PARTICLE_TEX, transparent: true, depthWrite: false,
+    size: 0.16, map: GLOW_TEX, transparent: true, depthWrite: false,
     blending: THREE.AdditiveBlending, color,
   });
   const pts = new THREE.Points(geo, mat);
@@ -289,28 +572,48 @@ let score = 0, best = Number(localStorage.getItem('omt_best') || 0);
 let combo = 0;
 let camY = 0, shake = 0;
 let servedCopy = null;
+const pointer = { x: 0, y: 0 };          // normalized -1..1 for parallax
+const par = { x: 0, y: 0 };              // smoothed parallax offset
 
 const blockGeo = new THREE.BoxGeometry(1, 1, 1);
-function makeBlock(sx, sz, color) {
-  const mat = new THREE.MeshLambertMaterial({ color });
-  const m = new THREE.Mesh(blockGeo, mat);
+const ROOF_MAT = new THREE.MeshStandardMaterial({ color: 0x141821, roughness: 0.95, metalness: 0.05 });
+const UNDER_MAT = new THREE.MeshStandardMaterial({ color: 0x0d1017, roughness: 1 });
+
+let facadeIdx = 0;
+function makeBlock(sx, sz) {
+  const f = FACADES[facadeIdx % FACADES.length];
+  const tint = FACADE_TINTS[facadeIdx % FACADE_TINTS.length];
+  facadeIdx++;
+  const side = new THREE.MeshStandardMaterial({
+    map: f.color, emissiveMap: f.emissive,
+    emissive: 0xffffff, emissiveIntensity: 1.35,
+    color: tint, roughness: 0.85, metalness: 0.08,
+  });
+  const mats = [side, side, ROOF_MAT, UNDER_MAT, side, side];
+  const m = new THREE.Mesh(blockGeo, mats);
   m.scale.set(sx, BLOCK.h, sz);
   m.castShadow = m.receiveShadow = true;
   return m;
+}
+function pulseFacade(mesh, peak = 2.8, dur = 0.55) {
+  for (const mat of mesh.material) {
+    if (!mat.emissiveMap) continue;
+    gsap.fromTo(mat, { emissiveIntensity: peak }, { emissiveIntensity: 1.35, duration: dur, ease: 'power2.out' });
+  }
 }
 
 function towerTopY() { return tower.length * BLOCK.h; }
 
 function spawnMoving() {
   const prev = tower[tower.length - 1];
-  const pal = paletteFor(tower.length);
   const axis = tower.length % 2 === 0 ? 'x' : 'z';
-  const m = makeBlock(prev.size.x, prev.size.z, pal.block);
-  m.material.color.copy(pal.block);
+  const m = makeBlock(prev.size.x, prev.size.z);
   const y = towerTopY() + BLOCK.h / 2;
-  if (axis === 'x') { m.position.set(prev.center.x - RANGE, y, prev.center.z); }
-  else { m.position.set(prev.center.x, y, prev.center.z - RANGE); }
+  if (axis === 'x') { m.position.set(prev.center.x - RANGE, y + 5.5, prev.center.z); }
+  else { m.position.set(prev.center.x, y + 5.5, prev.center.z - RANGE); }
   scene.add(m);
+  // crane-style entry: the floor lowers into its swing height
+  gsap.to(m.position, { y, duration: 0.85, ease: 'power2.out' });
   cur = {
     mesh: m, axis, t: 0,
     speed: Math.min(tuning.maxSpeed, tuning.startSpeed + tower.length * tuning.speedRamp),
@@ -323,13 +626,16 @@ function resetTower() {
   for (const f of falling) scene.remove(f.mesh);
   tower.length = 0; falling.length = 0;
   if (cur) { scene.remove(cur.mesh); cur = null; }
-  const pal = paletteFor(0);
-  const base = makeBlock(BLOCK.w, BLOCK.d, pal.block);
+  facadeIdx = 0;
+  const base = makeBlock(BLOCK.w, BLOCK.d);
   base.position.set(0, BLOCK.h / 2, 0);
   scene.add(base);
   tower.push({ mesh: base, size: { x: BLOCK.w, z: BLOCK.d }, center: { x: 0, z: 0 } });
   score = 0; combo = 0;
   camY = 0;
+  // reset sky to night
+  skyTargets.bottom.set(0x16213c);
+  skyTargets.warm.set(0x2a1a2e);
   if (DEMO) {
     const n = parseInt(params.get('stack') || '0');
     if (n > 0) prestack(n);
@@ -355,7 +661,7 @@ function toast(text) {
   const el = $('toast');
   el.textContent = text;
   gsap.killTweensOf(el);
-  gsap.fromTo(el, { opacity: 1, scale: 0.6 }, { opacity: 0, scale: 1.15, duration: 0.8, ease: 'power2.out' });
+  gsap.fromTo(el, { opacity: 1, scale: 0.6, y: 14 }, { opacity: 0, scale: 1.08, y: 0, duration: 0.9, ease: 'power2.out' });
 }
 function flash(alpha = 0.25) {
   gsap.fromTo('#flash', { opacity: alpha }, { opacity: 0, duration: 0.3 });
@@ -379,10 +685,10 @@ function drop() {
     // full miss: the moving block falls, game over
     scene.remove(m);
     const f = {
-      mesh: makeBlock(1, 1, m.material.color),
+      mesh: makeBlock(1, 1),
       vel: new THREE.Vector3(axis === 'x' ? cur.dir * 2.2 : 0, 1.5, axis === 'z' ? cur.dir * 2.2 : 0),
       spin: new THREE.Vector3(Math.random(), Math.random(), Math.random()).multiplyScalar(3),
-      life: 2.2,
+      life: 3.2, bounced: false,
     };
     f.mesh.scale.copy(m.scale);
     f.mesh.position.copy(m.position);
@@ -394,25 +700,27 @@ function drop() {
     return;
   }
 
-  const pal = paletteFor(tower.length);
   if (absDelta <= perfectAt) {
     // PERFECT: snap, combo, burst
     m.position[axis] = prevCenter;
     combo++;
     SFX.perfect(combo);
     toast(combo >= 3 ? `PERFECT ×${combo}` : 'PERFECT');
-    burst(new THREE.Vector3(prevCenter, towerTopY() + BLOCK.h, prev.center[axis === 'x' ? 'z' : 'x']),
-      pal.blockTop, 46 + combo * 6, 3.2 + combo * 0.25);
-    flash(0.12);
-    gsap.fromTo(m.scale, { y: BLOCK.h * 1.25 }, { y: BLOCK.h, duration: 0.28, ease: 'elastic.out(1.2, 0.5)' });
-    m.material.emissive = pal.blockTop.clone().multiplyScalar(0.55);
-    gsap.to(m.material.emissive, { r: 0, g: 0, b: 0, duration: 0.6 });
+    const hit = new THREE.Vector3(m.position.x, towerTopY() + BLOCK.h, m.position.z);
+    burst(hit, new THREE.Color(0xffc879), 52 + combo * 6, 3.4 + combo * 0.25);
+    flash(0.1);
+    // warm light flare at the impact point
+    flashLight.position.copy(hit);
+    gsap.killTweensOf(flashLight);
+    gsap.fromTo(flashLight, { intensity: 95 }, { intensity: 0, duration: 0.55, ease: 'power2.out' });
+    pulseFacade(m, 2.9);
+    gsap.fromTo(m.scale, { y: BLOCK.h * 1.25 }, { y: BLOCK.h, duration: 0.3, ease: 'elastic.out(1.2, 0.5)' });
     if (combo > 0 && combo % tuning.growEvery === 0) {
       const g = tuning.growAmount;
       const growAxis = axis;
       const newSize = Math.min(BLOCK[axis === 'x' ? 'w' : 'd'], prevSize + g);
       m.scale[growAxis] = newSize;
-      toast('BLOCK REGROWN');
+      toast('FLOOR REGROWN');
     }
   } else {
     // slice the overhang
@@ -427,16 +735,16 @@ function drop() {
     m.position[axis] = newCenter;
 
     // the cut piece falls away
-    const cut = makeBlock(1, 1, m.material.color);
+    const cut = makeBlock(1, 1);
     cut.scale.set(axis === 'x' ? cutSize : m.scale.x, BLOCK.h, axis === 'x' ? m.scale.z : cutSize);
     cut.position.copy(m.position);
     cut.position[axis] = cutCenter;
     scene.add(cut);
     falling.push({
       mesh: cut,
-      vel: new THREE.Vector3(axis === 'x' ? Math.sign(delta) * 1.6 : 0, 0.6, axis === 'z' ? Math.sign(delta) * 1.6 : 0),
-      spin: new THREE.Vector3(Math.random() * 2, Math.random() * 2, Math.random() * 2),
-      life: 2.0,
+      vel: new THREE.Vector3(axis === 'x' ? Math.sign(delta) * 1.7 : 0, 0.6, axis === 'z' ? Math.sign(delta) * 1.7 : 0),
+      spin: new THREE.Vector3(Math.random() * 2.4, Math.random() * 2.4, Math.random() * 2.4),
+      life: 3.2, bounced: false,
     });
     SFX.drop(); SFX.slice();
     shake = Math.min(0.5, shake + 0.22);
@@ -461,6 +769,9 @@ function gameOver() {
   $('goSub').textContent = servedCopy.s;
   $('goScore').textContent = score;
   setTimeout(() => $('gameover').classList.add('show'), 650);
+  // the night lets up a little: pre-dawn glow creeps onto the horizon
+  skyTargets.bottom.set(0x2c2140);
+  skyTargets.warm.set(0x7a3f2e);
   if (BOT) setTimeout(botPressAgain, 1600);
 }
 
@@ -487,18 +798,31 @@ function stepFalling(dt) {
     f.mesh.rotation.y += f.spin.y * dt;
     f.mesh.rotation.z += f.spin.z * dt;
     f.life -= dt;
-    if (f.life < 0.8) {
-      f.mesh.material.transparent = true;
-      f.mesh.material.opacity = Math.max(0, f.life / 0.8);
+    const halfH = BLOCK.h / 2;
+    if (!f.bounced && f.mesh.position.y - halfH <= 0.02 && f.vel.y < 0) {
+      // bounce off the street with a spark burst
+      f.bounced = true;
+      f.mesh.position.y = halfH + 0.02;
+      f.vel.y = Math.abs(f.vel.y) * 0.32;
+      f.vel.x *= 0.55; f.vel.z *= 0.55;
+      f.spin.multiplyScalar(0.45);
+      burst(f.mesh.position.clone(), new THREE.Color(0xffb15e), 18, 1.6);
+    } else if (f.bounced && f.mesh.position.y - halfH <= 0.02 && f.vel.y < 0) {
+      f.vel.y = 0; f.spin.multiplyScalar(0.8);
+    }
+    if (f.life < 0.9) {
+      for (const mat of f.mesh.material) { mat.transparent = true; mat.opacity = Math.max(0, f.life / 0.9); }
     }
     if (f.life <= 0) { scene.remove(f.mesh); falling.splice(i, 1); }
   }
 }
 
 const clock = new THREE.Clock();
+let elapsed = 0;
 function tick() {
   requestAnimationFrame(tick);
   const dt = Math.min(0.05, clock.getDelta());
+  elapsed += dt;
 
   if (state === 'playing' && cur) {
     cur.t += dt * cur.speed;
@@ -513,23 +837,49 @@ function tick() {
   stepFalling(dt);
   stepBursts(dt);
 
-  // sky + camera follow tower top
-  const pal = paletteFor(tower.length);
-  skyMat.uniforms.top.value.lerp(pal.skyTop, dt * 2);
-  skyMat.uniforms.bottom.value.lerp(pal.skyBottom, dt * 2);
+  // crane beacon blink + lamp cone shimmer + dust drift
+  if (craneBeacon) {
+    const on = (Math.sin(elapsed * 2.2) > 0.2);
+    craneBeacon.material.emissiveIntensity = on ? 4.5 : 0.25;
+  }
+  for (let i = 0; i < lampCones.length; i++) {
+    lampCones[i].material.opacity = 0.15 + Math.sin(elapsed * 1.3 + i * 2.1) * 0.02;
+  }
+  if (dust) {
+    const arr = dust.geometry.attributes.position.array;
+    for (let i = 0; i < dustVel.length; i++) {
+      arr[i * 3 + 1] += dustVel[i] * dt;
+      arr[i * 3] += Math.sin(elapsed * 0.6 + i) * 0.02 * dt * 8;
+      if (arr[i * 3 + 1] > 17) arr[i * 3 + 1] = 0.2;
+    }
+    dust.geometry.attributes.position.needsUpdate = true;
+  }
+
+  // sky eases toward its targets (night -> pre-dawn on game over)
+  skyMat.uniforms.bottom.value.lerp(skyTargets.bottom, dt * 0.8);
+  skyMat.uniforms.warm.value.lerp(skyTargets.warm, dt * 0.8);
   skyDome.position.y = camY;
-  scene.fog.color.lerp(pal.fog, dt * 2);
+
+  // camera: dolly with height, pointer parallax, idle sway, impact shake
   const targetY = towerTopY();
   camY += (targetY - camY) * Math.min(1, dt * 3.2);
   shake = Math.max(0, shake - dt * 1.8);
+  par.x += (pointer.x - par.x) * Math.min(1, dt * 3.5);
+  par.y += (pointer.y - par.y) * Math.min(1, dt * 3.5);
   const sx = shake ? (Math.random() - 0.5) * shake * 0.3 : 0;
   const sz = shake ? (Math.random() - 0.5) * shake * 0.3 : 0;
-  const dolly = 1 + Math.min(0.45, tower.length * 0.012); // pull back as the tower grows
-  camera.position.set(CAM_OFF.x * dolly + sx, camY + CAM_OFF.y * dolly, CAM_OFF.z * dolly + sz);
-  camera.lookAt(0, camY + 1.2, 0);
-  sun.position.y = camY + 14;
-  sun.target.position.set(0, camY, 0);
-  sun.target.updateMatrixWorld();
+  const dolly = 1 + Math.min(0.45, tower.length * 0.012);
+  const swayA = elapsed * 0.11;
+  const swayX = Math.sin(swayA) * 0.35, swayZ = Math.cos(swayA * 0.8) * 0.35;
+  camera.position.set(
+    CAM_OFF.x * dolly + par.x * 1.5 + swayX + sx,
+    camY + CAM_OFF.y * dolly + par.y * 0.9,
+    CAM_OFF.z * dolly + swayZ + sz
+  );
+  camera.lookAt(par.x * 0.6, camY + 1.2 + par.y * 0.4, 0);
+  moonLight.position.set(-14, camY + 22, -10);
+  moonLight.target.position.set(0, camY, 0);
+  moonLight.target.updateMatrixWorld();
 
   if (composer) composer.render();
   else renderer.render(scene, camera);
@@ -555,6 +905,10 @@ function press() {
 addEventListener('pointerdown', (e) => {
   if (e.target.closest('button') || e.target.closest('a') || e.target.closest('#about')) return;
   press();
+});
+addEventListener('pointermove', (e) => {
+  pointer.x = (e.clientX / innerWidth) * 2 - 1;
+  pointer.y = -((e.clientY / innerHeight) * 2 - 1);
 });
 addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code === 'Enter') {
@@ -598,8 +952,7 @@ function prestack(n) {
   // capture helper: silently build N blocks with slight offsets, no animation
   for (let i = 0; i < n - 1; i++) {
     const prev = tower[tower.length - 1];
-    const pal = paletteFor(tower.length);
-    const m = makeBlock(prev.size.x, prev.size.z, pal.block);
+    const m = makeBlock(prev.size.x, prev.size.z);
     const off = (Math.random() - 0.5) * 0.3;
     const axis = tower.length % 2 === 0 ? 'x' : 'z';
     m.position.set(prev.center.x + (axis === 'x' ? off : 0), towerTopY() + BLOCK.h / 2, prev.center.z + (axis === 'z' ? off : 0));
