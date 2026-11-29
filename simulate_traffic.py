@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Simulated player traffic for the ONE MORE TRY Flagsmith experiment.
+"""Simulated player traffic for the ONE MORE TRY v2 Flagsmith experiment
+(3D stacker rebuild).
 
 Each simulated player is a fresh identity. The variant is assigned by
 Flagsmith (34% control / 33% near_miss / 33% social_proof); we then convert
@@ -15,7 +16,7 @@ from flagsmith import Flagsmith
 ENV_KEY = "DqFcT5P6Q8M7FMbKiXWpVs"   # client-side SDK key, public by design
 FLAG = "gameover_message"
 CONVERSION = "play_again"
-STATE = "/tmp/omt_traffic_state.json"
+STATE = "/tmp/omt_traffic_state_v2.json"
 
 # modelled retry rates per variant
 P_CONVERT = {"control": 0.30, "near_miss": 0.55, "social_proof": 0.40}
@@ -29,7 +30,7 @@ def main(start, count):
                  "conversions": {"control": 0, "near_miss": 0, "social_proof": 0},
                  "players": 0}
     for i in range(start, start + count):
-        ident = f"player-{i:04d}-{uuid.uuid4().hex[:8]}"
+        ident = f"v2-player-{i:04d}-{uuid.uuid4().hex[:8]}"
         try:
             flag = fs.get_experiment_flag(FLAG, identifier=ident)   # records the exposure
             variant = (flag.variant or flag.value or "control")
@@ -44,7 +45,7 @@ def main(start, count):
             print(f"[{i}] error: {e}", flush=True)
         if (i - start + 1) % 10 == 0:
             fs.flush_events()
-        time.sleep(random.uniform(0.25, 0.7))
+        time.sleep(random.uniform(0.05, 0.15))
     fs.flush_events()
     fs.close()
     json.dump(state, open(STATE, "w"), indent=1)
