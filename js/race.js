@@ -509,7 +509,7 @@ function stepMarble(m, dt, isPlayer) {
   const u = uAt(m.s);
   const g = rules.gravity;
   // keep low-G fun: partial gravity coupling on the slope, full in the air
-  const slopeAcc = -g * f.t.y * (0.35 + 0.65 * Math.min(1.4, g / 9.8));
+  const slopeAcc = -g * f.t.y * (0.55 + 0.45 * Math.min(1.4, g / 9.8));
   const fr = rules.friction;
   const a = slopeAcc * tuning.marbleAccel * 0.55 - (0.28 * fr) * m.v - 0.006 * m.v * m.v;
   m.v = Math.min(tuning.maxSpeed * 1.5, Math.max(0, m.v + a * dt));
@@ -684,6 +684,7 @@ function updateHUD() {
 // Flow
 // ---------------------------------------------------------------------------
 let state = 'start';       // start | countdown | racing | results | maintenance
+let resultsDelay = -1;     // sim-time delay before the results board shows
 let raceClock = 0;
 let countdownT = 0;
 let camBlend = 0;          // 0 = cinematic orbit, 1 = chase
@@ -723,7 +724,7 @@ function onPlayerFinish() {
   rollStop();
   const place = playerPlace();
   burst(scene, player.mesh.position.clone(), new THREE.Color(0x51ff9e), 70, 4.2);
-  setTimeout(showResults, 1400);
+  resultsDelay = 1.4;
 }
 
 function showResults() {
@@ -855,6 +856,11 @@ const TS = DEMO ? Math.min(8, Math.max(1, Number(params.get('ts')) || 1)) : 1;
 function advance(raw) {
   const dt = Math.min(0.05, raw);
   elapsed += dt;
+  if (DEMO) gsap.updateRoot(elapsed); // deterministic tweens for captures
+  if (resultsDelay > 0) {
+    resultsDelay -= dt;
+    if (resultsDelay <= 0) showResults();
+  }
 
   if (state === 'countdown') stepCountdown(Math.min(0.05 * TS, raw * TS));
   if (state === 'racing') {
@@ -922,12 +928,14 @@ window.__race = { marbles, player, get state() { return state; }, rules, get tun
     showMaintenance();
     return;
   }
-  if (BOT) setTimeout(startRace, 900);
+  if (BOT) startRace();
+  if (DEMO) gsap.ticker.sleep(); // capture mode drives gsap via updateRoot
   // Capture/demo mode: cycle rules locally so screenshots and recordings can
   // show the live-flip path (same onRuleChanged pipeline as real flag pulls).
   // Demo mode never records metrics, so this stays honest: it only runs with
   // ?demo=1, which is used for captures, and the real polling above still runs.
-  if (DEMO) {
+  // ?cycle=1 opts into the auto-cycler; scripted recordings use __flipRule.
+  if (DEMO && params.get('cycle') === '1') {
     const seq = [
       ['gravity', 1.9], ['wind', 5.5], ['friction', 0.15],
       ['gravity', 9.8], ['wind', 0], ['friction', 1],
