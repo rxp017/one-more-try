@@ -203,6 +203,16 @@ try {
   composer.addPass(bloomPass);
 } catch (e) { composer = null; }
 
+// gradient sky dome (two-color shader, lerped per frame)
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { top: { value: new THREE.Color(0x05060f) }, bottom: { value: new THREE.Color(0x1a2040) } },
+  vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h = normalize(vP).y * 0.5 + 0.5; gl_FragColor = vec4(mix(bottom, top, pow(h, 0.75)), 1.0); }',
+});
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(90, 24, 16), skyMat);
+scene.add(skyDome);
+
 // palette: hue drifts as the tower climbs (dawn -> noon -> dusk -> night)
 function paletteFor(height) {
   const h = (0.62 + height * 0.012) % 1;         // block hue
@@ -211,8 +221,9 @@ function paletteFor(height) {
   return {
     block: new THREE.Color().setHSL(h, 0.72, 0.56),
     blockTop: new THREE.Color().setHSL(h, 0.85, 0.66),
-    sky: new THREE.Color().setHSL(skyH, 0.52, 0.10 - nightness * 0.05),
-    fog: new THREE.Color().setHSL(skyH, 0.45, 0.075 - nightness * 0.035),
+    skyTop: new THREE.Color().setHSL(skyH, 0.6, 0.045 + (1 - nightness) * 0.02),
+    skyBottom: new THREE.Color().setHSL((skyH + 0.06) % 1, 0.55, 0.13 - nightness * 0.05),
+    fog: new THREE.Color().setHSL((skyH + 0.06) % 1, 0.5, 0.10 - nightness * 0.045),
   };
 }
 
@@ -504,8 +515,9 @@ function tick() {
 
   // sky + camera follow tower top
   const pal = paletteFor(tower.length);
-  scene.background = scene.background || new THREE.Color();
-  scene.background.lerp(pal.sky, dt * 2);
+  skyMat.uniforms.top.value.lerp(pal.skyTop, dt * 2);
+  skyMat.uniforms.bottom.value.lerp(pal.skyBottom, dt * 2);
+  skyDome.position.y = camY;
   scene.fog.color.lerp(pal.fog, dt * 2);
   const targetY = towerTopY();
   camY += (targetY - camY) * Math.min(1, dt * 3.2);
