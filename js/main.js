@@ -319,6 +319,10 @@ function resetTower() {
   tower.push({ mesh: base, size: { x: BLOCK.w, z: BLOCK.d }, center: { x: 0, z: 0 } });
   score = 0; combo = 0;
   camY = 0;
+  if (DEMO) {
+    const n = parseInt(params.get('stack') || '0');
+    if (n > 0) prestack(n);
+  }
   updateHUD();
 }
 
@@ -579,7 +583,7 @@ function botLoop() {
 // ---------------------------------------------------------------------------
 function prestack(n) {
   // capture helper: silently build N blocks with slight offsets, no animation
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < n - 1; i++) {
     const prev = tower[tower.length - 1];
     const pal = paletteFor(tower.length);
     const m = makeBlock(prev.size.x, prev.size.z, pal.block);
@@ -596,10 +600,6 @@ function prestack(n) {
 (async function boot() {
   resize();
   resetTower();
-  if (DEMO) {
-    const n = parseInt(params.get('stack') || '0');
-    if (n > 0) prestack(n);
-  }
   tick();
   await initFlags();
   if (!gameEnabled()) {
