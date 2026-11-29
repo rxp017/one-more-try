@@ -958,3 +958,154 @@ window.__flipRule = (k, v) => {
   rules[k] = Number(v); clampRules();
   onRuleChanged(k, old, rules[k], false);
 };
+
+// ---------------------------------------------------------------------------
+// DEMO capture compositor: draws the WebGL frame plus a faithful copy of the
+// DOM HUD onto a 2D canvas and returns a JPEG data URL, all in one JS task.
+// Headless recorders use this because compositor screenshots are ~10x slower.
+// Only used in ?demo=1 captures; the real HUD is untouched.
+// ---------------------------------------------------------------------------
+let capC = null, capX = null;
+function capRound(x, y, w, h, r) {
+  capX.beginPath();
+  capX.moveTo(x + r, y);
+  capX.arcTo(x + w, y, x + w, y + h, r);
+  capX.arcTo(x + w, y + h, x, y + h, r);
+  capX.arcTo(x, y + h, x, y, r);
+  capX.arcTo(x, y, x + w, y, r);
+  capX.closePath();
+}
+function capText(txt, x, y, size, color, opts = {}) {
+  const c = capX;
+  c.font = `${opts.weight || 500} ${size}px 'Space Grotesk', sans-serif`;
+  c.fillStyle = color;
+  c.textAlign = opts.align || 'left';
+  c.letterSpacing = (opts.ls || 0) + 'px';
+  if (opts.glow) { c.fillStyle = opts.glow; c.fillText(txt, x + 1.5, y + 1.5); c.fillStyle = color; }
+  c.fillText(txt, x, y);
+  c.letterSpacing = '0px';
+}
+function capWrap(txt, x, y, maxW, size, color, lh) {
+  const c = capX;
+  c.font = `500 ${size}px 'Space Grotesk', sans-serif`;
+  c.fillStyle = color;
+  c.textAlign = 'center';
+  const words = String(txt).split(' ');
+  let line = '', yy = y;
+  for (const w of words) {
+    const t = line ? line + ' ' + w : w;
+    if (c.measureText(t).width > maxW && line) { c.fillText(line, x, yy); yy += lh; line = w; }
+    else line = t;
+  }
+  if (line) c.fillText(line, x, yy);
+  return yy;
+}
+window.__capture = () => {
+  const W = innerWidth, H = innerHeight;
+  if (!capC || capC.width !== W || capC.height !== H) {
+    capC = document.createElement('canvas'); capC.width = W; capC.height = H;
+    capX = capC.getContext('2d');
+  }
+  const c = capX;
+  c.drawImage(renderer.domElement, 0, 0, W, H);
+  c.textBaseline = 'middle';
+
+  const CYAN = '#35d5ff', AMBER = '#ffb454', INK = '#f2efe9', DIM = 'rgba(226,230,242,0.5)', FAINT = 'rgba(226,230,242,0.32)';
+
+  // LIVE RULES cards
+  const rx = Math.max(W * 0.04, 18), ry = Math.max(H * 0.045, 26);
+  c.fillStyle = CYAN;
+  c.beginPath(); c.arc(rx + 4, ry + 4, 3.5, 0, 7); c.fill();
+  capText('LIVE RULES · FLAGSMITH', rx + 14, ry + 5, 10, CYAN, { ls: 4, weight: 700 });
+  const keys = Object.keys(RULE_META);
+  keys.forEach((k, i) => {
+    const y = ry + 16 + i * 46;
+    capRound(rx, y, 152, 38, 10);
+    c.fillStyle = 'rgba(13,17,30,0.55)'; c.fill();
+    c.strokeStyle = 'rgba(255,255,255,0.12)'; c.lineWidth = 1; c.stroke();
+    capText(RULE_META[k].label, rx + 12, y + 20, 10, DIM, { ls: 2.8 });
+    const v = ruleCardValue(k);
+    capText(v, rx + 118, y + 20, 19, INK, { weight: 700, align: 'right' });
+    capText(RULE_META[k].unit, rx + 124, y + 21, 9, FAINT);
+  });
+
+  // place / speed / progress (only while HUD is live)
+  if ($('hud').style.visibility !== 'hidden' && (state === 'racing' || state === 'countdown')) {
+    const ty = Math.max(H * 0.045, 26);
+    capText(playerPlace() + '/6', W / 2, ty + 34, Math.min(92, Math.max(52, W * 0.1)), INK, { align: 'center', weight: 500, glow: 'rgba(53,213,255,0.25)' });
+    capText(Math.round(player.v * 3.6) + ' KM/H', W / 2, ty + Math.min(96, Math.max(56, W * 0.105)) + 12, 12, DIM, { align: 'center', ls: 4 });
+    const pw = Math.min(300, W * 0.52), px = W / 2 - pw / 2, py = ty + Math.min(128, Math.max(76, W * 0.14)) + 6;
+    c.fillStyle = 'rgba(226,230,242,0.14)'; c.fillRect(px, py, pw, 2);
+    const prog = Math.min(1, player.s / (TRACK_LEN - 4));
+    c.fillStyle = CYAN;
+    c.fillRect(px, py, pw * prog, 2);
+  }
+
+  // countdown number
+  const cnt = $('count').textContent;
+  if (cnt) capText(cnt, W / 2, H * 0.42, Math.min(170, Math.max(80, W * 0.18)), INK, { align: 'center', weight: 700, glow: 'rgba(53,213,255,0.4)' });
+
+  // rule-change toast
+  const toast = $('ruletoast');
+  if (toast.textContent) {
+    const op = parseFloat(getComputedStyle(toast).opacity);
+    if (op > 0.02) {
+      c.globalAlpha = op;
+      capText(toast.textContent, W / 2, H * 0.30, Math.min(40, Math.max(22, W * 0.045)), CYAN, { align: 'center', weight: 700, ls: 6, glow: 'rgba(53,213,255,0.85)' });
+      c.globalAlpha = 1;
+    }
+  }
+
+  // results board
+  if (state === 'results') {
+    const bw = Math.min(440, W * 0.9), bh = Math.min(460, H * 0.86), bx = W / 2 - bw / 2, by = H / 2 - bh / 2;
+    capRound(bx, by, bw, bh, 22);
+    c.fillStyle = 'rgba(10,14,24,0.85)'; c.fill();
+    c.strokeStyle = 'rgba(255,255,255,0.09)'; c.stroke();
+    capText('R A C E   O V E R', W / 2, by + 30, 10, CYAN, { align: 'center', ls: 3, weight: 700 });
+    capText($('resHead').textContent, W / 2, by + 66, 32, INK, { align: 'center', weight: 700 });
+    capWrap($('resSub').textContent, W / 2, by + 96, bw - 60, 12, DIM, 16);
+    const rows = standings();
+    rows.forEach((m, i) => {
+      const ry2 = by + 130 + i * 38;
+      capRound(bx + 24, ry2, bw - 48, 30, 8);
+      c.fillStyle = m.player ? 'rgba(53,213,255,0.14)' : 'rgba(255,255,255,0.05)'; c.fill();
+      if (m.player) { c.strokeStyle = 'rgba(53,213,255,0.5)'; c.stroke(); }
+      capText(String(i + 1), bx + 40, ry2 + 16, 13, m.player ? CYAN : DIM, { weight: 700 });
+      capText(m.name, W / 2, ry2 + 16, 13, m.player ? INK : DIM, { align: 'center', ls: 2 });
+      capText(m.finished ? m.finishTime.toFixed(2) + 's' : 'DNF', bx + bw - 40, ry2 + 16, 13, m.player ? INK : DIM, { align: 'right' });
+    });
+    const btnY = by + 130 + 6 * 38 + 16;
+    capRound(W / 2 - 90, btnY, 180, 42, 21);
+    c.strokeStyle = AMBER; c.lineWidth = 1.5; c.stroke();
+    capText('RACE AGAIN', W / 2, btnY + 22, 13, AMBER, { align: 'center', ls: 3, weight: 700 });
+    capText('Your results message was served by a Flagsmith flag', W / 2, by + bh - 18, 10, FAINT, { align: 'center' });
+  }
+
+  // vignette (cached)
+  if (!capC._vg) {
+    const g = c.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, H * 0.95);
+    g.addColorStop(0, 'rgba(2,4,10,0)');
+    g.addColorStop(1, 'rgba(2,4,10,0.55)');
+    capC._vg = g;
+  }
+  c.fillStyle = capC._vg;
+  c.fillRect(0, 0, W, H);
+
+  return capC.toDataURL('image/jpeg', 0.9);
+};
+window.__stepCap = (frames = 2) => {
+  for (let i = 0; i < frames; i++) advance(1 / 60);
+  renderFrame();
+  return window.__capture();
+};
+// Fast path for recorders: step, render, draw HUD, POST raw RGBA to the
+// local recording server (avoids the multi-second JPEG encode in-page).
+window.__stepPost = async (frames, name) => {
+  for (let i = 0; i < frames; i++) advance(1 / 60);
+  renderFrame();
+  window.__capture(); // draws onto capC (return value unused)
+  const d = capX.getImageData(0, 0, capC.width, capC.height);
+  const r = await fetch('/frame/' + name, { method: 'POST', body: d.data });
+  return r.ok;
+};
